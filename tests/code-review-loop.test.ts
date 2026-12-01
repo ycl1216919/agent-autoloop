@@ -1,5 +1,6 @@
 // Failure modes: review findings never reach the implementer; a review outage repeats completed implementation;
-// an approval is accepted after files or check results change; quota exhaustion requires a manual restart.
+// an approval is accepted after files or check results change; quota exhaustion requires a manual restart;
+// implementer or reviewer prompts drop path/line verification, unmeasured-claim guards, or concise handoff rules.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -258,3 +259,23 @@ for (const response of [
     assert.equal(state(f.folder).phase, "implement");
   });
 }
+
+test("implementer and reviewer receive ownership, path/line verification, unmeasured-claim, and concise summary rules", () => {
+  const f = fixture("prompt-contract", {
+    coder: `import {writeFileSync} from 'node:fs';
+writeFileSync('../coder-prompt.txt', process.argv.join('\\n'));
+writeFileSync('sum.mjs','export const sum=(a,b)=>a+b;\\n');
+${coderResult}`,
+    reviewer: `import {writeFileSync} from 'node:fs';
+writeFileSync('../reviewer-prompt.txt', process.argv.join('\\n'));
+${approval}`,
+  });
+  run(f.config);
+  assert.equal(state(f.folder).phase, "done", state(f.folder).error);
+  const coderPrompt = readFileSync(join(f.folder, "coder-prompt.txt"), "utf8");
+  const reviewerPrompt = readFileSync(join(f.folder, "reviewer-prompt.txt"), "utf8");
+  assert.match(coderPrompt, /not measured/);
+  assert.match(coderPrompt, /15 行/);
+  assert.match(reviewerPrompt, /1-based/);
+  assert.match(reviewerPrompt, /not measured/);
+});
