@@ -2,7 +2,8 @@
 # kills the whole job, so cancelling a turn or a crashed supervisor cannot leave an Agent running by itself.
 param([string]$RunFile, [string]$Marker)
 $ErrorActionPreference = 'Stop'
-Add-Type -TypeDefinition @'
+# Windows PowerShell 5.1 compiles this with warnings as errors, and a LIB folder that no longer exists is a warning.
+Add-Type -IgnoreWarnings -TypeDefinition @'
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
