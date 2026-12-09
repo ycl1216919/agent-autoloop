@@ -83,7 +83,8 @@ function installWindowsService() {
  */
 export function aboveDesktop(pid: number) {
   return (
-    powershell(`Add-Type @"
+    // -IgnoreWarnings: Windows PowerShell 5.1 treats compiler warnings as errors, and a LIB folder that's gone is one.
+    powershell(`Add-Type -IgnoreWarnings @"
 using System; using System.Diagnostics; using System.Runtime.InteropServices;
 public static class Token {
   [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);

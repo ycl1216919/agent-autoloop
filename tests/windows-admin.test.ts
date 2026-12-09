@@ -2,7 +2,8 @@
 // with a libuv assertion the first time its rules folder changes; a hub with more rights than the signed-in desktop is
 // taken for one without, so a login task that runs it elevated goes unnoticed, or one with the desktop's own rights (UAC
 // off, an unfiltered Administrator, an ordinary account) is removed; the startup shortcut offered instead starts
-// something other than what the task would.
+// something other than what the task would; a LIB variable naming a missing folder stops the rights check, so the
+// install fails.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -81,6 +82,18 @@ test(
     }
   },
 );
+
+test("the rights check works when LIB names a missing folder", { skip: !windows }, async () => {
+  const { aboveDesktop } = await import("../host/service.ts");
+  const before = process.env.LIB;
+  process.env.LIB = join(tmpdir(), "removed-vcpkg", "lib");
+  try {
+    assert.equal(aboveDesktop(process.pid), false);
+  } finally {
+    if (before === undefined) delete process.env.LIB;
+    else process.env.LIB = before;
+  }
+});
 
 test("the startup shortcut runs exactly what the login task runs", { skip: !windows }, async () => {
   const { startupShortcut, windowsLauncher } = await import("../host/service.ts");
