@@ -1,6 +1,6 @@
 import { randomUUID, createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { readMessage, resultFrom } from "../../../worker/contract.ts";
 import {
@@ -13,7 +13,7 @@ import {
   type Checkpoint,
 } from "./config.ts";
 import { runAgent, runChecks } from "./process.ts";
-import { git, revision } from "./snapshot.ts";
+import { git, revision, sameDirectory } from "./snapshot.ts";
 import { QuotaWait } from "./quota.ts";
 import { blockerText, reviewStageLabels as labels } from "./blocker.ts";
 
@@ -35,7 +35,7 @@ export async function runTeam(file: string) {
   const state = existsSync(stateFile)
     ? readCheckpoint(stateFile)
     : (() => {
-        if (resolve(git(team.workspace, ["rev-parse", "--show-toplevel"]).trim()) !== team.workspace) {
+        if (!sameDirectory(git(team.workspace, ["rev-parse", "--show-toplevel"]).trim(), team.workspace)) {
           throw new LoopError("workspace 必须是独立代码仓库的根目录");
         }
         if (git(team.workspace, ["status", "--porcelain"]).trim())

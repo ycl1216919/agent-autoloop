@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
-import { git } from "../code-review-loop/snapshot.ts";
+import { basename, join } from "node:path";
+import { git, sameDirectory } from "../code-review-loop/snapshot.ts";
 import { object } from "../code-review-loop/config.ts";
 import { ClientError } from "./errors.ts";
 
@@ -14,7 +14,7 @@ export type Branch = {
 
 export function prepareBranch(project: BranchProject, directory: string): Branch {
   const workspace = realpathSync(project.source);
-  if (resolve(git(workspace, ["rev-parse", "--show-toplevel"]).trim()) !== workspace)
+  if (!sameDirectory(git(workspace, ["rev-parse", "--show-toplevel"]).trim(), workspace))
     throw new ClientError("source 必须是原仓库根目录");
   if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(project.base) || !/^(feat|fix|ci|docs|codex)\/$/.test(project.prefix))
     throw new ClientError("分支基线或前缀不符合可信项目配置");
