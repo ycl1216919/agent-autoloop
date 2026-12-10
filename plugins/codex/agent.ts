@@ -13,10 +13,11 @@ export const IN_THE_APP = [
 export default {
   command: (turn) => {
     // The elevated Windows sandbox runs as CodexSandboxUsers. Share only the supplied data, never the run token or key.
+    // Without that group there is nothing to share; `exit 0`, because `return` after the caught error exits 1.
     if (process.platform === "win32" && turn.contextFile)
       powershell(`
       try { $sid = ([Security.Principal.NTAccount]::new($env:COMPUTERNAME, 'CodexSandboxUsers')).Translate([Security.Principal.SecurityIdentifier]) }
-      catch [Security.Principal.IdentityNotMappedException] { return }
+      catch [Security.Principal.IdentityNotMappedException] { exit 0 }
       $file = ${psQuote(turn.contextFile)}
       $acl = [IO.File]::GetAccessControl($file)
       $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'Read', 'Allow'))

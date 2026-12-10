@@ -1,7 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { join } from "node:path";
+
+// Git reports long paths; a Windows TEMP can be an 8.3 short name (C:\Users\RUNNER~1), which only the native
+// realpath expands.
+export function sameDirectory(a: string, b: string) {
+  return realpathSync.native(a) === realpathSync.native(b);
+}
 
 export function git(workspace: string, args: readonly string[]) {
   return execFileSync("git", ["-c", "core.quotePath=false", ...args], {
