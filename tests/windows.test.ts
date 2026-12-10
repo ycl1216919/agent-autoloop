@@ -3,7 +3,8 @@
 // folder whose name the console code page can't write (a Chinese user name) isn't found, so nothing installs or runs; a
 // powershell.exe an Agent left in the turn's folder runs, outside its sandbox, in place of the system's; the npm.cmd and
 // npx.cmd that npm 10 and later write, which name their script through a variable, can't be run at all; a command line
-// longer than Windows starts fails with only "spawn ENAMETOOLONG", which doesn't say what is too long or what to do.
+// longer than Windows starts fails with only "spawn ENAMETOOLONG", which doesn't say what is too long or what to do; a
+// LIB variable naming a missing folder (a removed vcpkg) makes every turn fail before the Agent starts.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -75,6 +76,25 @@ test(
     );
   },
 );
+
+test("Windows runs a turn when LIB names a missing folder", { skip: !windows }, async () => {
+  const agent = join(scratch, "lib.mjs");
+  writeFileSync(agent, 'process.stdout.write("ran");');
+  const before = process.env.LIB;
+  process.env.LIB = join(scratch, "removed-vcpkg", "lib");
+  try {
+    waiting.push(job(13, [process.execPath, agent]));
+    const running = worker();
+    await until(
+      () => results.has(13),
+      () => running.tick(),
+    );
+  } finally {
+    if (before === undefined) delete process.env.LIB;
+    else process.env.LIB = before;
+  }
+  assert.equal(results.get(13).summary, "ran", JSON.stringify(results.get(13)));
+});
 
 test("Windows cancellation ends the Agent and its child before reporting cancelled", { skip: !windows }, async () => {
   const pidFile = join(scratch, "child.pid");
