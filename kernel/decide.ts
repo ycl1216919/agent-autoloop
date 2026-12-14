@@ -1,6 +1,6 @@
 // Everything that can change the hub is decided here: given the view and one input, the facts to record and the answer
 // to give. Time and secrets come in as arguments, so the same input on the same view always decides the same.
-import { credential, digest, type Environment } from "./credentials.ts";
+import { credential, digest, sameCredential, type Environment } from "./credentials.ts";
 import { latestBefore, nextRun, parseCron } from "./cron.ts";
 import { deadlines, MINUTE, offlineCard, OFFLINE_AFTER, RUN_LEASE, SEEN_EVERY, WORKER_FRESH } from "./due.ts";
 import { AuthError, Conflict, InputError, NotFound } from "./errors.ts";
@@ -265,7 +265,8 @@ function ingest(draft: Draft, source: string, given: unknown, sent = false) {
 function heldRun(draft: Draft, id: number, token: string, states: string[]) {
   const run = draft.view.get("runs", id);
   const issued = run && states.includes(run.state) && run.issued !== null;
-  if (!issued || credential(draft.env, "run", id, run.issued) !== token) throw new AuthError("这件活不归这个令牌");
+  if (!issued || !sameCredential(credential(draft.env, "run", id, run.issued), token))
+    throw new AuthError("这件活不归这个令牌");
   return run;
 }
 
@@ -536,7 +537,9 @@ function finish(draft: Draft, id: number, token: string, given: unknown) {
   const hash = digest(JSON.stringify(given ?? null));
   const prior = draft.view.get("runs", id);
   // The same execution handing in again means the answer got lost: it gets the same answer, and nothing happens twice.
-  if (prior && prior.last_issued !== null && credential(draft.env, "run", id, prior.last_issued) === token) {
+  // The mutation test matches the start of this guard.
+  // prettier-ignore
+  if (prior && prior.last_issued !== null && sameCredential(credential(draft.env, "run", id, prior.last_issued), token)) {
     if (prior.last_result !== hash) throw new Conflict("这一次执行已经交过不一样的结果");
     return { rejected: JSON.parse(prior.last_answer ?? "[]"), duplicate: true };
   }

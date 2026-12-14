@@ -41,6 +41,7 @@ const specs = [
 ] as const;
 
 const usesSourceKey = (name: string) => ["emit", "tell"].includes(name);
+const isReadOnly = (name: string) => ["status", "why"].includes(name);
 
 function toolsFor(config: ReturnType<typeof readConfig>) {
   return specs
@@ -49,7 +50,7 @@ function toolsFor(config: ReturnType<typeof readConfig>) {
       name,
       description,
       inputSchema: { type: "object", properties, required, additionalProperties: false },
-      annotations: { readOnlyHint: ["status", "why"].includes(name), destructiveHint: name === "stop" },
+      annotations: { readOnlyHint: isReadOnly(name), destructiveHint: name === "stop" },
     }));
 }
 type Tool = ReturnType<typeof toolsFor>[number];
@@ -103,9 +104,17 @@ function callTool(hub: Hub, name: Tool["name"], args: any) {
   }
 }
 
-export async function mcp() {
+export async function mcp(options: { readOnly?: boolean; tools?: string[] } = {}) {
+  if (options.tools?.length === 0) throw new Error("--tools 至少要指定一个工具名");
+  for (const name of options.tools ?? []) {
+    if (!specs.some(([known]) => known === name)) throw new Error(`不认识的工具名：${name || "（空）"}`);
+    if (options.readOnly && !isReadOnly(name)) throw new Error(`只读模式不能使用工具：${name}`);
+  }
   const config = readConfig();
-  const tools = toolsFor(config);
+  const tools = toolsFor(config).filter(
+    ({ name, annotations }) =>
+      (!options.readOnly || annotations.readOnlyHint) && (!options.tools || options.tools.includes(name)),
+  );
   const reply = (id: unknown, body: object) => console.log(JSON.stringify({ jsonrpc: "2.0", id, ...body }));
   const refuse = (id: unknown, code: number, message: string) => reply(id, { error: { code, message } });
 

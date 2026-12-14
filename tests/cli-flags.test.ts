@@ -151,6 +151,23 @@ for (const command of EVERY_OTHER_COMMAND) {
   });
 }
 
+test("mcp refuses positional arguments and invalid tool selections before opening stdio", async () => {
+  for (const args of [
+    ["extra"],
+    ["--read-only", "extra"],
+    ["--tools"],
+    ["--tools", ""],
+    ["--tools", "why,"],
+    ["--tools", "unknown"],
+    ["--read-only", "--tools", "status,answer"],
+  ]) {
+    const ran = await run(["mcp", ...args]);
+    assert.equal(ran.code, 1);
+    assert.match(ran.stderr, /参数|工具|只读/);
+    assert.equal(ran.stdout, "");
+  }
+});
+
 test("resolve takes a result in someone's own words, dashes and all", async () => {
   const words = await run(["resolve", "3", "--not", "a", "flag"]);
   assert.doesNotMatch(words.stderr, /不认识的参数/);

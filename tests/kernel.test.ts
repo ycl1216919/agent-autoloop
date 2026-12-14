@@ -18,7 +18,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { empty, evolve, rows, snapshot, type Fact } from "../kernel/evolve.ts";
 import { decide } from "../kernel/decide.ts";
-import { InputError } from "../kernel/errors.ts";
+import { AuthError, InputError } from "../kernel/errors.ts";
 import { parseRules } from "../protocol/rules.ts";
 import { at } from "./helpers.ts";
 
@@ -178,6 +178,19 @@ test("a run stopped by its failed receipt keeps that receipt's usage, session an
     view.close();
   }
 });
+test("a wrong run token cannot submit or replay a receipt, regardless of its byte length", () => {
+  const { act } = workerAway();
+  act("ingest", ["app", { id: "token", type: "feedback.new" }], 0);
+  const job = act("claimNext", ["w1", "claim"], 1);
+  const finish = (token: string) => act("finish", [job.run, token, { outcome: "done" }], 2);
+  const suffix = job.token.slice(1);
+  const wrongTokens = ["!" + suffix, "错" + suffix, suffix];
+  for (const token of wrongTokens) assert.throws(() => finish(token), AuthError);
+  finish(job.token);
+  for (const token of wrongTokens) assert.throws(() => finish(token), AuthError);
+  assert.equal(finish(job.token).duplicate, true);
+});
+
 test("facts replay the whole receipt with no capability plaintext", () => {
   let view = empty();
   const log: Fact[] = [];
