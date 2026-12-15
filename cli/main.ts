@@ -69,7 +69,7 @@ const HELP = `Agent 自动化中台
   agent-autoloop key list                有哪些密钥
   agent-autoloop key remove <种类> <名字>  立即收回一把密钥
   agent-autoloop add <git 地址>           安装插件，不自动更新
-  agent-autoloop mcp                      用标准输入输出连接 MCP 客户端
+  agent-autoloop mcp [--read-only] [--tools 工具名,...]  用标准输入输出连接 MCP 客户端
   agent-autoloop join <中台地址> --worker <名字> --key <密钥> [--no-service]
                                     另一台电脑只接活时用
   agent-autoloop backup [目录]           备份数据库、主密钥、配置、规则和 secrets.env；不填目录就放在 ~/.agent-autoloop/backups
@@ -150,7 +150,10 @@ rules.json 里这个定时任务要写 cwd；你答了，中台叫醒它的 Agen
       agent-autoloop key list
       agent-autoloop key remove <种类> <名字>`,
   },
-  mcp: { flags: [], usage: "用法：agent-autoloop mcp" },
+  mcp: {
+    flags: ["read-only", "tools"],
+    usage: "用法：agent-autoloop mcp [--read-only] [--tools 工具名,...]（只读工具为 status、why）",
+  },
   pause: {
     flags: ["reason", "until"],
     usage: "用法：agent-autoloop pause <规则> [--reason 原因] [--until 时间]",
@@ -907,7 +910,21 @@ async function askAtTerminal(question: string) {
 
 const [command, ...args] = process.argv.slice(2);
 const commands: Record<string, () => unknown> = {
-  mcp: async () => (await import("./mcp.ts")).mcp(),
+  mcp: async () => {
+    let readOnly = false;
+    let tools: string[] | undefined;
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i];
+      if (arg === "--read-only") readOnly = true;
+      else if (arg === "--tools") {
+        if (tools) fail("--tools 参数只能写一次");
+        const names = args[++i];
+        if (!names || names.startsWith("--")) return fail("--tools 后面要写工具名，用逗号隔开");
+        tools = names.split(",").map((name) => name.trim());
+      } else fail(`不认识的参数：${arg}\n\n${TAKES.mcp.usage}`);
+    }
+    return (await import("./mcp.ts")).mcp({ readOnly, tools });
+  },
   add: () => addPlugin(args),
   init: () => init(args),
   join: () => join(args),

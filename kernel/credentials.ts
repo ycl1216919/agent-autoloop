@@ -6,6 +6,12 @@ export type Environment = { secret: string; publicUrl: string };
 
 export const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
+export function sameCredential(expected: string, given: string): boolean {
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(given, "utf8");
+  return a.byteLength === b.byteLength && timingSafeEqual(a, b);
+}
+
 export const credential = (env: Environment, purpose: string, ...parts: unknown[]) =>
   createHmac("sha256", env.secret)
     .update(JSON.stringify([purpose, ...parts]))

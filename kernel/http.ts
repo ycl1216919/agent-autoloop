@@ -82,6 +82,7 @@ function callFrom(services: Services, request: Request) {
 type Call = ReturnType<typeof callFrom>;
 
 const keyHolder = (call: Call, kind: string) => whose(call.view, kind, call.token);
+const ownerBy = (holder: string) => (holder === "owner" ? "本人" : holder);
 const act = (call: Call, type: string, ...args: any[]) => call.services.dispatch(type, args, call.services.now());
 
 function requireKey(call: Call, kind: string) {
@@ -192,17 +193,17 @@ async function nextCard(call: Call) {
 
 async function cardAction(call: Call, id: number, action: string) {
   const channel = keyHolder(call, "channel");
-  requireKey(call, action === "resolve" || (action === "answer" && !channel) ? "owner" : "channel");
+  const holder = requireKey(call, action === "resolve" || (action === "answer" && !channel) ? "owner" : "channel");
   const given = await readJson(call.request);
   if (action === "resolve") {
     const reason = given?.reason;
     if (typeof reason !== "string" || !reason.trim() || reason.length > 1000) {
       throw new InputError("写一句处理结果，最多 1000 字");
     }
-    return json({ changed: act(call, "resolve", id, reason.trim(), "本人") });
+    return json({ changed: act(call, "resolve", id, reason.trim(), ownerBy(holder)) });
   }
   if (action === "answer") {
-    const who = channel ? { by: given?.by, ref: given?.ref, channel } : { by: "本人" };
+    const who = channel ? { by: given?.by, ref: given?.ref, channel } : { by: ownerBy(holder) };
     return json(act(call, "answer", id, { choice: given?.choice, text: given?.text, ...who }));
   }
   if (!Number.isInteger(given?.version)) throw new InputError("要说明是哪个版本");

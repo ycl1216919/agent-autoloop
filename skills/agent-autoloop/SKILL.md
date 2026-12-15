@@ -234,9 +234,9 @@ gh api repos/owner/app/statuses/<完整提交编号> -f context=delivery-agent/<
 
 ## MCP 与密钥撤销
 
-MCP 客户端的启动程序填 `node`，参数为本机引擎绝对路径 `bin/agent-autoloop.ts`、`mcp`，环境里传 `AGENT_AUTOLOOP_HOME`。支持 stdio 2025-11-25 版，使用本机 `config.json` 已有密钥，不把密钥写进客户端参数。工具按已有身份显示；不自动创建权限。
+MCP 客户端的启动程序填 `node`，参数为本机引擎绝对路径 `bin/agent-autoloop.ts`、`mcp`（可加 `--read-only` 只开放 `status` 和 `why`，或 `--tools 工具名,...` 显式放行工具，两项合用时只能列只读工具），环境里传 `AGENT_AUTOLOOP_HOME`。支持 stdio 2025-11-25 版，使用本机 `config.json` 已有密钥，不把密钥写进客户端参数。工具按已有身份和参数筛选显示；不自动创建权限。
 
-MCP 服务不区分调用方，都按本人记录（`answer` 记成本人，`emit` 不带层数）。不要把它配进接单程序启动的 CLI 的用户级配置，否则一轮能自己回答自己的卡片。
+回答或结案时，卡片的 `by` 记录所用本人密钥的名字（默认的 `owner` 记作“本人”），共用同一把密钥的客户端共用这个署名（`emit` 不带层数）。不要把能回答卡片的 MCP 配进接单程序启动的 CLI 的用户级配置，否则一轮能自己回答自己的卡片。
 
 `agent-autoloop key remove <source|worker|channel|owner> <名字>` 立即收回对应密钥，长轮询和日志订阅也立即失效；已经领到的活仍可用这一轮的独立 token 交结果。
 

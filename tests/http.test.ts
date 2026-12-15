@@ -294,6 +294,15 @@ const stored = (id: number) =>
     [id],
   )!;
 
+test("a named owner key signs both card answers and resolutions", async () => {
+  const key = addKey("owner", "t3-mcp");
+  const ask = createCard({ kind: "ask", key: "named-answer", title: "选一个", options: ["甲", "乙"] }).card;
+  const notice = createCard({ kind: "notice", key: "named-resolve", title: "处理通知" }).card;
+  assert.equal((await call(`/v1/cards/${ask}/answer`, { key, body: { choice: 0 } })).json.changed, true);
+  assert.equal((await call(`/v1/cards/${notice}/resolve`, { key, body: { reason: "已处理" } })).json.changed, true);
+  assert.deepEqual([stored(ask).by, stored(notice).by], ["t3-mcp", "t3-mcp"]);
+});
+
 test("a card's link is a plain page: it shows that card as words, runs nothing, and only a press answers", async () => {
   const title = "<script>alert(1)</script>链接答";
   const { id, path } = await linkFor(60, {

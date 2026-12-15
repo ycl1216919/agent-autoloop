@@ -16,7 +16,7 @@ import { setup } from "./helpers.ts";
 const home = setup("mcp");
 
 /** The MCP server for real, against a stand-in hub, past its handshake. */
-async function connect(hub: RequestListener) {
+async function connect(hub: RequestListener, flags: string[] = []) {
   const server = createServer(hub);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -28,7 +28,7 @@ async function connect(hub: RequestListener) {
       source: { name: "app", key: "source-key" },
     }),
   );
-  const child = spawn(process.execPath, ["bin/agent-autoloop.ts", "mcp"], {
+  const child = spawn(process.execPath, ["bin/agent-autoloop.ts", "mcp", ...flags], {
     cwd: join(import.meta.dirname, ".."),
     env: process.env,
     stdio: ["pipe", "pipe", "inherit"],
@@ -148,6 +148,30 @@ test("MCP stdio initializes and exposes only the typed hub operations", async ()
     ["/v1/state", "Bearer owner-key"],
   ]);
 });
+
+for (const { flags, names, blocked, args } of [
+  { flags: ["--read-only"], names: ["status", "why"], blocked: "answer", args: { card: 1, choice: 0 } },
+  { flags: ["--tools", "tell,status"], names: ["status", "tell"], blocked: "why", args: { run: 1 } },
+  { flags: ["--read-only", "--tools", "why"], names: ["why"], blocked: "status", args: {} },
+]) {
+  test(`MCP ${flags.join(" ")} lists and accepts only selected tools`, async () => {
+    const calls: string[] = [];
+    const mcp = await connect((req, res) => {
+      calls.push(req.url!);
+      res.end("{}");
+    }, flags);
+    try {
+      mcp.send({ id: 2, method: "tools/list" });
+      const tools = (await mcp.answered(2)).result.tools;
+      assert.deepEqual(tools.map((tool: { name: string }) => tool.name).sort(), names);
+      mcp.send({ id: 3, method: "tools/call", params: { name: blocked, arguments: args } });
+      assert.equal((await mcp.answered(3)).error.code, -32602);
+      assert.deepEqual(calls, []);
+    } finally {
+      await mcp.close();
+    }
+  });
+}
 
 test("status goes back a page of runs when given before", async () => {
   const urls: string[] = [];
