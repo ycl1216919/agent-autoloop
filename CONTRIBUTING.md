@@ -28,4 +28,4 @@
 
 不要提交密钥、带权限的卡片链接、完整配置、数据库、运行输出或同事资料。问题中的日志和截图也要先脱敏。代码按 [MIT 许可证](LICENSE) 提交。
 
-用户装的是最新的 Release，不是 `main`：合进 `main` 的改动等下一个 Release 才到用户手上，安装和更新方式见 [INSTALL.md](INSTALL.md)，版本号的规则见[协议](docs/protocol.md#版本与兼容)；目前没有长期支持分支。本仓库由维护者按上面的流程核对审查和Ubuntu 和 Windows 检查，随后合并。
+用户装的是最新的 Release，不是 `main`：合进 `main` 的改动等下一个 Release 才到用户手上，安装和更新方式见 [INSTALL.md](INSTALL.md)，版本号的规则见[协议](docs/protocol.md#版本与兼容)；目前没有长期支持分支。维护者核对独立审查结论及 Ubuntu、Windows 的检查结果后合并。
