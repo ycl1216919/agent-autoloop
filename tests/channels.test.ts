@@ -7,8 +7,11 @@
 // version before the answer; an open one is sent again with buttons that don't count.
 // A slow CLI call must not block the hub's HTTP loop while looking up a user, sending or updating a card.
 // An ask card that only takes choices loses the account someone would type; words without a choice must still answer.
+// Clicking an option doesn't carry what's typed in the box; saying so only in the placeholder hides it while typing.
 // A U+2028 or U+2029 in what someone typed, which JSON leaves as it is, cuts the click's line and loses the click.
 // Older lark-cli releases reject `--content -`, so a first card must not depend on that stdin convention.
+// A card lark-cli won't send is reported as the reason and the next step, on either exit code, not as the CLI's JSON;
+// the bot lacking a permission isn't sent to sign in again, which can't grant it.
 // Feishu still counting an old connection of the app makes lark-cli refuse every listener for hours: retried every ten
 // seconds, unexplained, that floods the log and hides that clicks aren't arriving; waiting it out mustn't hold up stopping.
 import assert from "node:assert/strict";
@@ -78,6 +81,9 @@ test("a card shows its options while it's open, and what became of it after", ()
   const askOpen = JSON.stringify(render(base).body.elements);
   assert.ok(askOpen.includes("ask_text_submit_5"), "an ask card can take words too, not only a choice");
   assert.ok(askOpen.includes('"name":"note"'), "the ask form's field has a name, so its words come back");
+  const box = (render(base).body.elements as any[]).find((e) => e.tag === "form").elements[0];
+  assert.match(box.label.content, /提交文字/, "the label, still there while typing, says how the words are sent");
+  assert.match(box.label.content, /点选项不会带上/, "and that an option click leaves them behind");
   assert.ok(
     !said({ ...base, state: "decided", choice: 1 }).includes('"tag":"form"'),
     "a settled ask card has no form left to submit",
@@ -317,6 +323,62 @@ esac
     calls.filter((c) => c[0] === "answer"),
     [["answer", 5, { choice: 1, by: "ou_me", ref: "om_5" }]],
   );
+});
+
+test("feishu: a card lark-cli won't send says why and what to do, not the CLI's error body", async () => {
+  const lark = join(dir, "lark-cli-refused-send");
+  // A stand-in for lark-cli: the bot missing a permission comes back on stderr with exit 1, a bad request as an error
+  // body with 0.
+  writeFileSync(
+    lark,
+    `#!/bin/sh
+case "$*" in
+  *"event consume"*) exec sleep 30 ;;
+  *+messages-send*)
+    case "$*" in
+      *card-expired-token*)
+        echo '{"ok":false,"identity":"bot","error":{"type":"authorization","subtype":"missing_scope","message":"app lacks im:message:send_as_bot","console_url":"https://open.feishu.cn/app/cli_x/auth"}}' >&2
+        exit 1 ;;
+      *card-bad-field*)
+        echo '{"ok":false,"error":{"type":"invalid_request","message":"msg_type is required"}}'
+        exit 0 ;;
+    esac ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const stop = new AbortController();
+  const cards: (Card | null)[] = [
+    { ...base, title: "card-expired-token" },
+    { ...base, id: 6, title: "card-bad-field" },
+  ];
+  const failed: unknown[][] = [];
+  const hub = {
+    async nextCard() {
+      if (cards.length) return { card: cards.shift()! };
+      stop.abort();
+      return { card: null };
+    },
+    async failed(...args: unknown[]) {
+      failed.push(args);
+      return {};
+    },
+  };
+  const lines: string[] = [];
+  await feishu({
+    hub: hub as any,
+    options: { user: "ou_me", lark },
+    log: (line) => lines.push(line),
+    signal: stop.signal,
+  });
+  const said = failed.map((call) => String(call[2]));
+  assert.match(said[0] ?? "", /授权/, "a missing permission is named as one");
+  assert.match(said[0] ?? "", /开发者后台.*https:\/\/open\.feishu\.cn\/app\/cli_x\/auth/, "and says where to grant it");
+  assert.doesNotMatch(said[0] ?? "", /auth login/, "signing in again doesn't give the bot a permission");
+  assert.match(said[0] ?? "", /app lacks im:message:send_as_bot/, "lark-cli's own reason survives");
+  assert.match(said[1] ?? "", /msg_type is required/, "an error body with exit 0 is a failure too");
+  assert.doesNotMatch(said.join("\n"), /\{"ok":false/, "no raw JSON in what the hub records");
+  assert.match(lines.join("\n"), /card 5 not sent: .*开发者后台/, "the log says the same");
 });
 
 test("feishu: U+2028 and U+2029 in a handling note don't lose the click", async () => {

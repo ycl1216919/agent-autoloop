@@ -3,11 +3,14 @@
 // again, until the owner stopped 93 of them. Failure cases: once one round says the agent is limited until a time, other
 // rounds for it are still handed out before then, or rounds for other agents are held too; events that come meanwhile are
 // dropped or skipped instead of waiting; nothing starts again by itself at that time, or the round that hit the limit is
-// tried before it; the owner isn't told when it comes back, is told once per round or per agent that hit it, or the card
-// stays open after it's back; the owner can't try the agent before then, or a round that got through then leaves the hold
-// in place, or the rounds that hit the limit still wait for the reset; a time that isn't one, or one on a round that didn't
-// fail, is taken; a time days off, which no usage limit gives, holds the agent that long; the hold is lost when the
-// projection is rebuilt from the log.
+// tried before it; the owner isn't told when it comes back, is told once per round or per agent that hit it, or the shared
+// card points at an agent that's already back, closes while another is still held, or stays open after they're all back; the
+// owner can't try the agent before then, or a round that got through then leaves the hold in place, or the rounds that hit
+// the limit still wait for the reset; a time that isn't one, or one on a round that didn't
+// fail, is taken; a time days off, which no usage limit gives, holds the agent that long; a time already past, as from a
+// result read late, is recorded and told to the owner as a hold; the hold is lost when the
+// projection is rebuilt from the log; the state view still reports the agent as held after its reset has passed, until a
+// tick lifts the row.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { at, setup } from "./helpers.ts";
@@ -62,6 +65,12 @@ test("an agent out of quota is handed nothing until it resets, and what comes me
   assert.equal(claim(at(7))!.rule.name, "巡检", "another agent on the same worker goes on");
   tick(at(59));
   assert.equal(claim(at(59)), null);
+  // The row is still there — no tick has lifted it — but the moment it named has passed, and it already holds nothing.
+  assert.equal(
+    stateOf(at(60) + 1).agents.find((agent) => agent.id === "a1")!.limited,
+    null,
+    "past its reset an agent is free, before the tick that lifts the row",
+  );
   tick(at(60));
   const after = [claim(at(60)), claim(at(60)), claim(at(60))];
   assert.ok(
@@ -82,8 +91,19 @@ test("agents on one account, told the same reset, make one card, closed when the
   finish(first.run, first.token, limited(at(60)), at(2));
   finish(second.run, second.token, limited(at(60)), at(2));
   assert.deepEqual(
+    notices().map(({ title, state }) => ({ title, state })),
+    [{ title: "Agent 用量到上限", state: "open" }],
+  );
+  assert.match(notices()[0].text, /agent-autoloop status/);
+  assert.doesNotMatch(notices()[0].text, /甲|乙|意见|告警/);
+  execute("runRule", ["告警", "owner", {}], at(3));
+  const probe = claimNext("w2", "probe-w2", at(3))!;
+  finish(probe.run, probe.token, { outcome: "nothing", summary: "没事" }, at(4));
+  assert.ok(stateOf(at(4)).agents.find((agent) => agent.id === "a1")!.limited, "the other agent is still held");
+  assert.deepEqual(
     notices().map((card) => card.state),
     ["open"],
+    "one agent recovering early does not close their shared notice",
   );
   tick(at(60));
   assert.deepEqual(
@@ -111,16 +131,20 @@ test("the owner can try the agent before then, and a round that gets through lif
   );
 });
 
-test("a reset more than eight days off is no usage limit: the round fails as any other", () => {
+test("a reset already past, or more than eight days off, is no usage limit: the round fails as any other", () => {
   clean();
   heartbeat("w1", [], at(0));
   feedback("#1", at(0));
   feedback("#2", at(0));
+  feedback("#3", at(0));
   const job = claim(at(1))!;
   finish(job.run, job.token, limited(at(9 * 24 * 60)), at(2));
-  assert.equal(claim(at(3))!.context.events[0].subject, "#2", "nothing is held");
+  const next = claim(at(3))!;
+  assert.equal(next.context.events[0].subject, "#2", "nothing is held");
+  finish(next.run, next.token, limited(at(2)), at(4));
+  assert.equal(claim(at(5))!.context.events[0].subject, "#3", "nothing is held by a reset that has passed");
   assert.deepEqual(notices(), []);
-  assert.equal(stateOf(at(3)).agents.find((agent) => agent.id === "a1")!.limited, null);
+  assert.equal(stateOf(at(5)).agents.find((agent) => agent.id === "a1")!.limited, null);
   assert.equal(claim(at(7))!.context.events[0].subject, "#1", "tried again after the usual wait");
 });
 

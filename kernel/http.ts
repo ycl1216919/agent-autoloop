@@ -5,7 +5,7 @@ import { AuthError, Conflict, InputError, NotFound } from "./errors.ts";
 import { iso, type Row, type View } from "./evolve.ts";
 import { agentsOf, cancels, cardView, configuration, eventOutcome } from "./query.ts";
 import { eventRule, ruleOf } from "./rules.ts";
-import { isAsk } from "../protocol/validate.ts";
+import { isAsk, MAX_BODY, zonedTime } from "../protocol/validate.ts";
 
 export type Services = {
   now(): number;
@@ -17,7 +17,7 @@ export type Services = {
   /** What a pause has kept from a rule since it began and nothing has made up yet, newest first: how many, and the
    * latest of them, or all of them. */
   skipped(rule: string, since: string, everything?: boolean): { count: number; events: Row[] };
-  ruleRuns(rule: string, before?: number): { runs: Row[]; nextBefore: number | null };
+  ruleRuns(rule?: string, before?: number): { runs: Row[]; nextBefore: number | null };
   why(id: number): unknown;
   card(token: string): Row | undefined;
   wait(until: number, signal: AbortSignal): Promise<void>;
@@ -25,7 +25,6 @@ export type Services = {
   adapt(source: string, headers: Headers, body: string): Promise<unknown[]>;
 };
 
-const MAX_BODY = 1024 * 1024;
 const MAX_WAIT_SECONDS = 50;
 const LINK_LIFETIME = 7 * 86400_000;
 const CARD_LINK = /^\/c\/([A-Za-z0-9_-]{1,64})$/;
@@ -114,7 +113,8 @@ async function cardAtLink(call: Call, linkToken: string) {
   }
   if (request.method === "GET") return new Response(cardPage(cardView(card, environment)), { headers: PAGE_HEADERS });
   const form = new URLSearchParams(await readText(request));
-  const choice = form.has("choice") && { choice: Number(form.get("choice")) };
+  const raw = form.get("choice");
+  const choice = raw !== null && { choice: /^(0|[1-9]\d*)$/.test(raw) ? Number(raw) : NaN };
   act(call, "answer", card.id, { ...choice, text: form.get("text") ?? undefined, by: "链接" });
   return new Response(null, { status: 303, headers: { location: call.url.pathname, ...NO_STORE } });
 }
@@ -197,7 +197,7 @@ async function cardAction(call: Call, id: number, action: string) {
   const given = await readJson(call.request);
   if (action === "resolve") {
     const reason = given?.reason;
-    if (typeof reason !== "string" || !reason.trim() || reason.length > 1000) {
+    if (typeof reason !== "string" || !reason.trim() || [...reason].length > 1000) {
       throw new InputError("写一句处理结果，最多 1000 字");
     }
     return json({ changed: act(call, "resolve", id, reason.trim(), ownerBy(holder)) });
@@ -206,7 +206,7 @@ async function cardAction(call: Call, id: number, action: string) {
     const who = channel ? { by: given?.by, ref: given?.ref, channel } : { by: ownerBy(holder) };
     return json(act(call, "answer", id, { choice: given?.choice, text: given?.text, ...who }));
   }
-  if (!Number.isInteger(given?.version)) throw new InputError("要说明是哪个版本");
+  if (!Number.isSafeInteger(given?.version) || given.version < 1) throw new InputError("要说明是哪个版本");
   const ref = typeof given.ref === "string" ? given.ref : null;
   act(call, action, channel, id, given.version, action === "delivered" ? ref : String(given.error ?? ""));
   return json({ ok: true });
@@ -247,7 +247,7 @@ async function control(call: Call, encoded: string, action: string) {
   const type = CONTROL_INPUTS[action];
   if (action === "replay") {
     const { since } = given as Row;
-    const from = typeof since === "string" && /(Z|[+-]\d\d:\d\d)$/.test(since) ? Date.parse(since) : NaN;
+    const from = zonedTime(since);
     if (!Number.isFinite(from)) throw new InputError("since 要是带时区的 ISO 时间：补跑从这个时间起暂停时跳过的事件");
     // Picked out here and checked again as they're taken, so what another replay took in between isn't taken twice.
     const events = call.services.skipped(name, iso(from), true).events.map((event) => event.id);
@@ -265,7 +265,8 @@ async function control(call: Call, encoded: string, action: string) {
 function state(call: Call) {
   requireKey(call, "owner");
   const before = call.url.searchParams.get("before");
-  if (before !== null && !POSITIVE_ID.test(before)) throw new InputError("编号不正确");
+  if (before !== null && (!POSITIVE_ID.test(before) || !Number.isSafeInteger(Number(before))))
+    throw new InputError("编号不正确");
   return json(call.services.state(call.now, before === null ? undefined : Number(before)));
 }
 
@@ -330,8 +331,9 @@ async function route(call: Call): Promise<Response> {
   if (method === "POST" && ruleControl) return control(call, ruleControl[1], ruleControl[2]);
   if (method === "GET" && path === "/v1/runs") {
     requireKey(call, "owner");
-    const rule = call.url.searchParams.get("rule");
-    if (!rule) throw new InputError("缺规则名");
+    const named = call.url.searchParams.get("rule");
+    if (named === "") throw new InputError("缺规则名");
+    const rule = named ?? undefined;
     const before = call.url.searchParams.get("before");
     if (before !== null && (!POSITIVE_ID.test(before) || !Number.isSafeInteger(Number(before))))
       throw new InputError("编号不正确");

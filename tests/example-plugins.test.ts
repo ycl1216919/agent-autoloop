@@ -3,12 +3,24 @@
 // output it doesn't expect (a throw stops the worker) or loses the session, or never says a turn it went on in started, so
 // a resumed turn that broke is run again from scratch in a new session and does its work twice; hello-channel writes a card but never reports
 // it, so the hub sends it again every minute; hello-source takes a wrong or missing signature, or gives an event the hub
-// refuses; an example drifts from the engine's types; a command in the tutorial doesn't run as written; add takes a
-// repository whose name can't be a plugin name without saying which name it worked out and turned down.
+// refuses, or cuts a long note through a character; an example drifts from the engine's types; a command in the tutorial
+// doesn't run as written; add takes a repository whose name can't be a plugin name without saying which name it worked out
+// and turned down; a clone that fails after making its destination leaves half a plugin behind, so retrying cannot install it;
+// adding a plugin that is already installed clones it again and fails without saying why.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -177,6 +189,12 @@ test("hello-source: only what's signed with the secret gets through", () => {
     helloSource({ headers: { "x-shop-signature": sign("s3cret", ping) }, body: ping, secret: "s3cret" }),
     [],
   );
+  // A note long enough to reach the cap: the hub stores half a character as a replacement one, so the cut has to land
+  // between characters rather than inside one.
+  const long = JSON.stringify({ id: "evt-3", kind: "paid", order: 42, note: `${"x".repeat(199)}😀tail` });
+  const [capped] = helloSource({ headers: { "x-shop-signature": sign("s3cret", long) }, body: long, secret: "s3cret" });
+  assert.ok(capped.summary.isWellFormed(), capped.summary);
+  assert.equal(capped.summary, `${"x".repeat(199)}😀`);
 });
 
 /** A repository of its own, the way someone publishes a plugin: the entry file at its root. */
@@ -208,6 +226,38 @@ test("the folder a repository installs into is the plugin name, in lower case, a
     existsSync(join(casedHome, "plugins", "hello-plugin", "agent.ts")),
     "the folder is the lowercased repository name, which is what rules and config say `use`",
   );
+});
+
+test("a failed plugin clone leaves no partial installation and the same name can be retried", () => {
+  const home = mkdtempSync(join(scratch, "home-"));
+  const valid = repository("hello-agent", "agent.ts", "retry-plugin");
+  // Git clones this, then can't write a file whose name no file system takes, and leaves the clone it made behind.
+  const broken = repository("hello-agent", "agent.ts", join("broken", "retry-plugin"));
+  const git = (args: string[], input?: string) => {
+    const done = spawnSync("git", args, { cwd: broken, encoding: "utf8", input });
+    assert.equal(done.status, 0, done.stderr);
+    return done.stdout.trim();
+  };
+  const blob = git(["hash-object", "-w", "--stdin"], "x\n");
+  git(["update-index", "--add", "--cacheinfo", `100644,${blob},${"a".repeat(300)}`]);
+  git(["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qm", "unwritable"]);
+
+  const failed = agentAutoloop(["add", broken], home);
+  assert.equal(failed.status, 1);
+  assert.ok(!existsSync(join(home, "plugins", "retry-plugin")));
+  assert.deepEqual(
+    readdirSync(home).filter((entry) => entry.startsWith(".p-")),
+    [],
+  );
+
+  const retried = agentAutoloop(["add", valid], home);
+  assert.equal(retried.status, 0, retried.stderr);
+  assert.ok(existsSync(join(home, "plugins", "retry-plugin", "agent.ts")));
+
+  const again = agentAutoloop(["add", valid], home);
+  assert.equal(again.status, 1);
+  assert.match(again.stderr, /retry-plugin/);
+  assert.ok(existsSync(join(home, "plugins", "retry-plugin", "agent.ts")));
 });
 
 test("agent-autoloop add from a git repository, then all three run through a real hub", async () => {
