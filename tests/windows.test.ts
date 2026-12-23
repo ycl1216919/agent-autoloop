@@ -4,7 +4,8 @@
 // powershell.exe an Agent left in the turn's folder runs, outside its sandbox, in place of the system's; the npm.cmd and
 // npx.cmd that npm 10 and later write, which name their script through a variable, can't be run at all; a command line
 // longer than Windows starts fails with only "spawn ENAMETOOLONG", which doesn't say what is too long or what to do;
-// checking a running turn repeatedly launches PowerShell, or stopping a recovered turn signals a reused PID; a desktop
+// checking a running turn repeatedly launches PowerShell, or stopping a recovered turn signals a reused PID or
+// releases the item while the supervisor's identity is unknown; a desktop
 // notice shown from a process with no console puts a console window on the desktop; `add` refuses a Windows path,
 // taking the whole backslashed path for the plugin's name.
 // A stale LIB path must not prevent a turn from starting.
@@ -425,6 +426,45 @@ for (const signal of ["SIGTERM", "SIGKILL"] as const) {
     }
   });
 }
+
+test("Windows keeps a recovered turn stopping while its command line is unreadable", { skip: !windows }, async (t) => {
+  const run = 45;
+  const command = saveRecoveredTurn(run);
+  let moment = 100_000;
+  let currentCommand: string | undefined;
+  let gone = false;
+  const kill = t.mock.method(process, "kill", () => {
+    if (gone) throw Object.assign(new Error("process is gone"), { code: "ESRCH" });
+    return true;
+  });
+  const signals = () => kill.mock.calls.map(({ arguments: [, name] }) => name).filter((name) => name !== 0);
+  const inspectProcess = async () => {
+    if (currentCommand === undefined) throw new Error("access denied");
+    return currentCommand;
+  };
+  const resumed = createWorker({ name: "windows", hub, now: () => moment, inspectProcess });
+  cancel = [run];
+  try {
+    await resumed.tick();
+  } finally {
+    cancel = [];
+  }
+  moment += 10_001;
+  await resumed.tick();
+  assert.deepEqual(signals(), []);
+  assert.ok(!results.has(run));
+  currentCommand = "";
+  await resumed.tick();
+  assert.deepEqual(signals(), []);
+  assert.ok(!results.has(run));
+  currentCommand = command;
+  await resumed.tick();
+  assert.deepEqual(signals(), ["SIGKILL"]);
+  assert.ok(!results.has(run));
+  gone = true;
+  await resumed.tick();
+  assert.equal(results.get(run).outcome, "cancelled");
+});
 
 test("an npm command shim preserves a multiline prompt on Windows", { skip: !windows }, async () => {
   const agent = join(scratch, "npm-agent.cjs");

@@ -235,6 +235,7 @@ export function createWorker({
       if (!windows) return command.includes(mark);
       // The Windows supervisor gets the marker as its last argument. Match the whole argument.
       const line = command.trimEnd();
+      if (!line) return null;
       if (!line.endsWith(` ${mark}`) && !line.endsWith(` "${mark}"`)) return false;
       verified.set(entry.dir, { pid: entry.pid, marker: mark, at: now() });
       return true;
@@ -568,9 +569,10 @@ export function createWorker({
         return;
       }
       if (going === null) {
+        if (process.platform === "win32") return;
         // The forced kill is the last thing that can be done to it, and whether it worked can't be seen.
         if (!overdue) return;
-        if (process.platform !== "win32" || child) signal(entry, "SIGKILL", child);
+        signal(entry, "SIGKILL", child);
         // A turn that was over, or a timeout, ends on what it said: `failed` there is tried again, redoing work done.
         if (entry.why !== "cancel") return conclude(entry, adapter, exitCode(), true);
         // Reporting `cancelled` would release the item while a process may still be in it, which the protocol forbids
