@@ -13,6 +13,7 @@
 // failed before the delivery was asked for and run again, or so is one failing before a handoff GitHub turned away at first
 // comes back; a long repository name makes a polled event's type too long, and the whole receipt is turned away; waiters
 // that find a dead owner's merge lock at the same moment each remove the lock another has just taken, so two merge at once.
+// A failed direct fallback repeats the merge before the caller reads the PR and rechecks main.
 // Nothing here reaches GitHub: `gh` is a stand-in first on PATH, and the Git remote is a local folder.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -1000,4 +1001,22 @@ test("enableAuto falls back to direct squash merge when GitHub GraphQL reports u
   const called = readFileSync(calls, "utf8");
   assert.match(called, /pr merge 8 --repo example\/app --auto --squash/);
   assert.match(called, /api repos\/example\/app\/pulls\/8\/merge --method PUT/);
+});
+
+test("a failed squash fallback returns the error without repeating either merge request", async () => {
+  const io = ioIn("failed-auto", { autoMerge: true });
+  for (const fail of ["connection lost", "Base branch was modified"]) {
+    answers({
+      merge: { fail: "GraphQL: Pull request is in clean status (enablePullRequestAutoMerge)" },
+      "repos/example/app/pulls/8/merge": { fail },
+    });
+    await assert.rejects(() => io.enableAuto!(openPr), { stderr: fail + "\n" });
+    assert.deepEqual(
+      readFileSync(calls, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => line.split(" ")[0]),
+      ["pr", "api"],
+    );
+  }
 });

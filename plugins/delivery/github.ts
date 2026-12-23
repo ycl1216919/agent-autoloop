@@ -245,49 +245,25 @@ export function createIO(repo: string, folder: string, options: DeliveryOptions 
     }),
     ...(options.autoMerge && {
       async enableAuto(pr: any) {
-        for (let attempt = 0; attempt < 3; attempt++) {
-          try {
-            gh([
-              "pr",
-              "merge",
-              String(pr.number),
-              "--repo",
-              repo,
-              "--auto",
-              "--squash",
-              "--match-head-commit",
-              pr.head.sha,
-            ]);
-            return;
-          } catch (error) {
-            const stderr = String((error as { stderr?: unknown })?.stderr ?? (error as Error)?.message ?? "");
-            // GitHub GraphQL rejects enablePullRequestAutoMerge with "unstable status" or "clean status" right after
-            // required checks pass or while a just-posted commit status settles: fall back to direct squash merge.
-            if (/in (?:unstable|clean) status/i.test(stderr)) {
-              try {
-                const merged = await api(
-                  `pulls/${pr.number}/merge`,
-                  { sha: pr.head.sha, merge_method: "squash" },
-                  "PUT",
-                );
-                if (merged?.merged) return;
-              } catch (mergeError) {
-                const msg = String(
-                  (mergeError as { stderr?: unknown })?.stderr ?? (mergeError as Error)?.message ?? "",
-                );
-                if (attempt < 2 && /Required status check|not mergeable|unstable|Base branch was modified/i.test(msg)) {
-                  await setTimeout(2_000);
-                  continue;
-                }
-                if (attempt === 2) throw mergeError;
-              }
-              if (attempt < 2) {
-                await setTimeout(2_000);
-                continue;
-              }
-            }
-            throw error;
-          }
+        try {
+          gh([
+            "pr",
+            "merge",
+            String(pr.number),
+            "--repo",
+            repo,
+            "--auto",
+            "--squash",
+            "--match-head-commit",
+            pr.head.sha,
+          ]);
+        } catch (error) {
+          const stderr = String((error as { stderr?: unknown })?.stderr ?? (error as Error)?.message ?? "");
+          // GitHub GraphQL rejects enablePullRequestAutoMerge with "unstable status" or "clean status" right after
+          // required checks pass or while a just-posted commit status settles: fall back to direct squash merge.
+          if (!/in (?:unstable|clean) status/i.test(stderr)) throw error;
+          const merged = await api(`pulls/${pr.number}/merge`, { sha: pr.head.sha, merge_method: "squash" }, "PUT");
+          if (!merged?.merged) throw error;
         }
       },
     }),
