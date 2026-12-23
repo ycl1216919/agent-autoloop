@@ -19,7 +19,8 @@
 // a change merged without a review, by its agent's exemption, is attested as reviewed, or passes as reviewed when a review
 // is asked for while it waits for its check; an out-of-date project toolkit is allowed to merge, an enabled auto-merge
 // survives a failed recheck of that toolkit; waiting for approval holds the merge lock, or re-enabling auto-merge skips it;
-// a lost auto-merge response triggers a second mutation; a lost branch-update
+// review-only requested after unlocking leaves auto-merge armed; a lost auto-merge response triggers a second mutation;
+// a lost branch-update
 // response ignores the already-synchronized head instead of continuing the same handoff; an accepted check with no jobs
 // waits through five half-hour retries, or is restarted repeatedly, and a draft or manual run then authorizes merging;
 // a missing ready run or required job never triggers recovery, or recovery reuses the first ready time and refuses too soon;
@@ -542,6 +543,29 @@ test("each auto-merge request takes the repository lock and leaves approval wait
   assert.equal((await deliver("example/app", 1, io)).merged, "merged");
   assert.equal(locks, 3);
   assert.equal(requests, 2);
+});
+test("review-only after the merge lock waits for confirmed cancellation before reporting success", async () => {
+  const { io, state } = fixture();
+  io.enableAuto = async () => {
+    state.pr.auto_merge = {};
+  };
+  io.withMergeLock = async (fn) => {
+    const result = await fn();
+    state.pr.labels.push({ name: "deliver-review" });
+    return result;
+  };
+  let attempts = 0;
+  io.disableAuto = async () => {
+    if (++attempts === 2) state.pr.auto_merge = null;
+  };
+  io.wait = async () => {
+    assert.equal(attempts, 1);
+    assert.equal(latest(state, "delivery").state, "pending");
+    assert.ok(!state.writes.some((path: string) => path.startsWith("issues/1/labels/")));
+  };
+  assert.equal((await deliver("example/app", 1, io)).reviewOnly, true);
+  assert.equal(state.pr.auto_merge, null);
+  assert.equal(state.merges, 0);
 });
 test("a toolkit falling behind while auto-merge waits is refused with auto-merge off", async () => {
   const { io, state } = fixture();

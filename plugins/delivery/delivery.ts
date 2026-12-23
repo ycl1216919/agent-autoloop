@@ -310,6 +310,7 @@ export async function deliver(
           return "done";
         }
         if (current.head.sha !== head) throw new DeliverySuperseded("审查期间提交变了，等待重新交付");
+        if (current.auto_merge && labels(current).has("deliver-review")) await disableAuto(number, io);
         if (!Array.isArray(reviewed) && "blocked" in reviewed) {
           await status(io, head, config.review.status, "failure", reviewed.blocked);
           throw new DeliveryRefusal(reviewed.blocked, head);
