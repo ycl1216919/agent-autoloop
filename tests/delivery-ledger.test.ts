@@ -8,7 +8,7 @@
 // takes text out of an internal document is refused as never pushed when the finding was on that document, or lets a
 // finding on code through as fixed, or rejects a prose finding whose internal-document path contains spaces, or
 // reads the prose after a document's name as part of its path, or takes 处理 that opens with 接受 but says it was fixed
-// (接受建议，已修复) for a decision to keep the code, so the change goes through without the fix pushed.
+// (接受建议，已修复) for a decision to keep the code, or counts a clean rebase alone as a pushed fix.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -127,7 +127,8 @@ test("ordinary paths finish in one round once the lead answers high/medium items
       return git("rev-parse", "HEAD");
     };
     git("init", "-q", "-b", "main");
-    const main = commit("AGENTS.md", "## 审查要点\n保住行为。\n");
+    let main = commit("AGENTS.md", "## 审查要点\n保住行为。\n");
+    git("switch", "-q", "-c", "feat");
     const reviewer = join(root, "review.mjs");
     writeFileSync(
       reviewer,
@@ -214,6 +215,16 @@ console.log(JSON.stringify({findings}));
     assert.deepEqual(await run(true), []);
     assert.deepEqual(await run(), []);
     assert.equal(rounds().length, 1);
+
+    // Replaying the reviewed change onto a newer main does not push the claimed fix.
+    git("switch", "-q", "main");
+    main = commit("other.txt", "main moved forward\n");
+    git("switch", "-q", "feat");
+    git("rebase", "-q", "main");
+    pr.head.sha = git("rev-parse", "HEAD");
+    pr.body = reviewedBody.replace(/处理：$/gm, "处理：已修复");
+    const rebased = await run();
+    assert.ok(!Array.isArray(rebased) && "blocked" in rebased);
 
     // Ordinary path: pushing a fix commit after answering Round 1 also passes without triggering Round 2.
     pr.head.sha = commit("feature.txt", "fixed\n");

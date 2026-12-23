@@ -617,7 +617,6 @@ export async function reviewDelivery(
 
   const history = latestRound ? classifyHistory(bare, main, latestRound.head, head) : "none";
   const rewound = history === "rewound";
-  const rebased = history === "rebased";
 
   const changed = scope(bare, main, head, config);
   if (!changed.needsReview && !rewound)
@@ -639,14 +638,13 @@ export async function reviewDelivery(
   const policyCovered = !rewound && !!lastFull && reviewCovers(lastFull, reviewers, efforts);
 
   let isRecheck = false;
-  let since: string | undefined;
   let outstanding = changed;
   let runEfforts = efforts;
   let promptCheck: { recheck: boolean; record: string; since: boolean } | undefined;
 
   if (policyCovered && latestRound) {
     if (current.unhandled.length) return unhandled(current);
-    since = !rebased ? resolveCommit(bare, latestRound.head) : undefined;
+    const since = resolveCommit(bare, latestRound.head);
     const sinceDiff = history === "same" ? null : since ? scope(bare, main, head, config, since) : changed;
 
     if (latestRound.actionable > 0) {
