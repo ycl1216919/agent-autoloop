@@ -9,7 +9,7 @@ import { formatWhy } from "../cli/why.ts";
 import { stateOf, viewStatements } from "../host/state.ts";
 import { decide } from "../kernel/decide.ts";
 import { empty, evolve, initialize, type Fact } from "../kernel/evolve.ts";
-import { cardView, unrouted } from "../kernel/query.ts";
+import { blocked, cardView, unrouted } from "../kernel/query.ts";
 import { parseRules } from "../protocol/rules.ts";
 import { checkSchema } from "../protocol/schema.ts";
 import { parseResult } from "../protocol/validate.ts";
@@ -56,6 +56,7 @@ function hub() {
       stateOf(now, undefined, rules, {
         all: <T>(sql: string, params: any[] = []) => db.prepare(sql).all(...params) as T[],
         view: (card) => cardView(card, env),
+        blocked: () => blocked(view),
         unrouted: () => unrouted(view),
       }),
     check: () => invariants(view, log),

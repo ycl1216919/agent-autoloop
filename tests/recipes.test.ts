@@ -50,6 +50,25 @@ const check = (rulesFile: string) =>
     AGENT_AUTOLOOP_HOME: mkdtempSync(join(scratch, "home-")),
   });
 
+for (const [name, file] of [
+  ["code-review-loop", "rules.json"],
+  ["sns-promotion", "rules.draft.json"],
+]) {
+  test(`${name}: the bundled rules pass the CLI check`, () => {
+    const checked = check(join(RECIPES, name, file));
+    assert.equal(checked.status, 0, checked.stderr);
+  });
+}
+
+for (const name of ["personal-team", "wag-broker"]) {
+  test(`${name}: the documented configuration is a JSON object`, () => {
+    const example = /```json\r?\n([\s\S]*?)\r?\n```/.exec(readDoc(name));
+    assert.ok(example);
+    const config = JSON.parse(example[1]);
+    assert.ok(config && typeof config === "object" && !Array.isArray(config));
+  });
+}
+
 for (const name of NAMES) {
   test(`${name}: agent-autoloop check passes its rules`, () => {
     const checked = check(join(RECIPES, name, "rules.json"));

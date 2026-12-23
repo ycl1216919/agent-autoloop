@@ -5,7 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { accessSync, constants, existsSync, statSync } from "node:fs";
 import path from "node:path";
-import { findOnPath } from "../host/command.ts";
+import { findCommandOnPath } from "../host/command.ts";
 import { loadPlugin } from "../host/plugins.ts";
 import type { Usage } from "../protocol/validate.ts";
 
@@ -84,7 +84,7 @@ function shellSays(flags: string[], script: string) {
 
 /** A program on the PATH a rule's command line runs with: the login shell's on Unix. */
 export function onPath(name: string) {
-  if (process.platform === "win32") return findOnPath(name, [".exe", ".com", ".cmd", ".ps1"]);
+  if (process.platform === "win32") return findCommandOnPath(name);
   return shellSays(["-lc"], `command -v ${name}`);
 }
 
@@ -113,6 +113,9 @@ function isProgram(file: string) {
  */
 export function findProgram(name: string, elsewhere: () => string[] = () => []) {
   let program = found.get(name);
+  // An update can delete the program it found while the worker keeps running, and the path it cached then starts nothing:
+  // 2026-11-21 the Codex app moved to a new folder mid-morning and every round failed until the worker restarted.
+  if (program && !existsSync(program)) program = undefined;
   if (!program) {
     program = onPath(name) ?? (process.platform === "win32" ? null : inTerminal(name)) ?? elsewhere().find(existsSync);
     if (!program) throw new Error(`找不到 ${name}：先装好并登录`);

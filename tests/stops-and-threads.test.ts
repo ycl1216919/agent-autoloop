@@ -1,7 +1,8 @@
 // What the owner stopped stays stopped, and what comes back to a thread comes back to that thread. Failure cases: a run told
-// to stop hands in a failure and is queued again, so it starts again minutes later; the card saying it will try again stays
+// to stop hands in a failure and is queued again, so it starts again minutes later, or loses the reason it gave; the card saying it will try again stays
 // open once it's stopped, and needs clearing by hand; after a rule stops running in parallel, an answer or a due check starts a
-// run on another thread, whose context has neither the answer nor the check, so the question is never really answered.
+// run on another thread, whose context has neither the answer nor the check, so the question is never really answered;
+// colons in a subject and a card key make one thread's open question suppress another thread's.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -68,6 +69,18 @@ test("a run told to stop that hands in a failure stays stopped, and doesn't star
   it.check();
 });
 
+test("a stop nobody saw finish keeps the reason the worker gave, and isn't told as stopped", () => {
+  const it = hub();
+  it.act("ingest", "app", feedback);
+  const job = it.act("claimNext", "w1", "c1");
+  it.act("cancel", job.run);
+  const unseen = "停止信号发出后没能确认进程组已结束：这一轮按没跑成记，不再重试，进程可能还在。";
+  it.act("finish", job.run, job.token, { outcome: "failed", error: unseen });
+  assert.equal(it.run(job.run).state, "cancelled");
+  assert.match(String(it.run(job.run).error), /没能确认进程组已结束/, "the only word on what happened is dropped");
+  it.check();
+});
+
 test("a failure handed in with no stop asked for still tries again", () => {
   const it = hub();
   it.act("ingest", "app", feedback);
@@ -114,6 +127,28 @@ test("a run told to stop whose worker stopped mentioning it closes the card that
   it.act("finish", job.run, job.token, { outcome: "failed", error: "boom" });
   assert.equal(it.run(job.run).state, "cancelled");
   assert.equal(unknown()?.state, "closed");
+  it.check();
+});
+
+test("colons in the subject and key don't merge questions on different threads", () => {
+  const it = hub();
+  const ask = (id: string, subject: string, key: string) => {
+    it.act("ingest", "app", { ...feedback, id, subject });
+    const job = it.act("claimNext", "w1", id);
+    const question = { key, title: subject, text: "是否继续？", options: ["是", "否"] };
+    const result = it.act("finish", job.run, job.token, { outcome: "done", ask: [question] });
+    assert.deepEqual(result.rejected, []);
+  };
+  ask("first", "app", "prod:approve");
+  ask("second", "app:prod", "approve");
+  ask("again", "app", "prod:approve");
+  assert.deepEqual(
+    it.cards().map((card) => [card.lane, card.title, card.state]),
+    [
+      ["app", "app", "open"],
+      ["app:prod", "app:prod", "open"],
+    ],
+  );
   it.check();
 });
 

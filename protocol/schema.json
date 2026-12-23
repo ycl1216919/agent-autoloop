@@ -300,6 +300,13 @@
         }
       },
       "required": ["outcome"],
+      "dependentSchemas": {
+        "limitedUntil": {
+          "properties": {
+            "outcome": { "const": "failed" }
+          }
+        }
+      },
       "additionalProperties": false
     },
     "started": {
@@ -563,6 +570,12 @@
               "items": {
                 "$ref": "#/$defs/context-memo"
               }
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "required": ["events", "answers", "timers", "waiting", "open", "decided"],
@@ -636,6 +649,12 @@
         },
         "link": {
           "type": ["string", "null"]
+        },
+        "rule": {
+          "type": ["string", "null"]
+        },
+        "lane": {
+          "type": "string"
         }
       },
       "required": [

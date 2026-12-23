@@ -3,8 +3,10 @@
 // plugin that returns at once goes round without a pause and the hub never answers again, with the process alive so nothing
 // restarts it; a channel plugin's stray throw or unhandled rejection ends the process; the database held too long by
 // another process makes a tick throw from a timer and ends the process, the rules change that tick brought is lost, the retry
-// is lost to whatever comes along before it, or rules written wrong in that time are never told; a worker that stops isn't
-// started again; losing the place the log goes makes the error about it go round for ever, with the hub no longer answering.
+// is lost to whatever comes along before it, or rules written wrong in that time are never told; a rules file read while it is
+// being written (emptied, then filled) is told as written wrong, a card for nothing; a worker that stops isn't
+// started again; losing the place the log goes makes the error about it go round for ever, with the hub no longer answering;
+// the test holding the database fails its own setup at once when the hub happens to be writing.
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import {
@@ -267,6 +269,8 @@ async function heldWhileRulesChange(
   const up = it.up();
   await until(() => answers(it.port), "中台应答");
   const db = new DatabaseSync(join(it.home, "hub.db"));
+  // The hub writes on its own clock; wait for its short writes instead of failing this setup on the first busy moment.
+  db.exec("PRAGMA busy_timeout=5000;");
   db.exec("BEGIN IMMEDIATE");
   // Moved into place, so the watcher sees one change and no second tick is waiting on the lock when it's let go.
   const file = join(it.home, "rules.json");
@@ -310,6 +314,32 @@ test("whatever comes along while a failed tick waits to go again doesn't lose it
   assert.equal(it.cli("emit", "try.start", "--subject", "#1").status, 0);
   await until(() => alive(up) === false || askFirst()[0] === "只问这一件", "新规则生效");
   await landed();
+});
+
+test("a rules file caught half written, the way git pull and editors save it, is not told as written wrong", async () => {
+  const it = await install();
+  const up = it.up();
+  await until(() => answers(it.port), "中台应答");
+  const file = join(it.home, "rules.json");
+  const rules = JSON.parse(readFileSync(file, "utf8"));
+  rules.askFirst = ["只问这一件"];
+  // Emptied first and filled a moment later: each step is a change the watcher sees.
+  writeFileSync(file, "");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  writeFileSync(file, JSON.stringify(rules, null, 2));
+  const db = new DatabaseSync(join(it.home, "hub.db"));
+  const value = (collection: string, key: string) =>
+    db.prepare("SELECT data FROM projections WHERE collection=? AND key=?").get(collection, key);
+  const askFirst = () => JSON.parse(String(value("config", "rules")!.data)).value.askFirst as string[];
+  const cards = () =>
+    db
+      .prepare("SELECT data FROM projections WHERE collection='cards'")
+      .all()
+      .map((row) => JSON.parse(String(row.data)).title as string);
+  await until(() => alive(up) === false || askFirst()[0] === "只问这一件", "新规则生效");
+  assert.deepEqual(cards(), [], "no card, not even one closed a moment later");
+  assert.equal(alive(up), true, it.said());
+  db.close();
 });
 
 test("rules written wrong while the database is held are told once it's free", async () => {

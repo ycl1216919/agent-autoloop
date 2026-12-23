@@ -48,5 +48,7 @@ export type Job = {
     open: { card: number; title: string; text: string; at: string }[];
     decided: { card: number; title: string; choice: string | null; at: string }[];
     memos?: { run: number; at: string; summary: string; memo: string }[];
+    /** The rule's tags, as written; only when it has them. */
+    tags?: string[];
   };
 };

@@ -78,7 +78,8 @@ export function parseEvent(input: unknown): EventInput {
   };
   // Half a Unicode character is stored and looked up as different bytes, so the same id would never be recognised again.
   if (!event.id.isWellFormed()) throw new InputError("id 里有不完整的字符");
-  if (!EVENT_TYPE.test(event.type)) throw new InputError("type 只能用小写字母、数字和 . _ -，以字母开头");
+  if (!EVENT_TYPE.test(event.type))
+    throw new InputError("type 只能用小写字母、数字和 . _ -，以字母开头，最多 64 个字符");
   // The subject and link go into the Agent's prompt, so neither may carry words: a subject is an identifier, a link a
   // web address in plain ASCII (anything else percent-encoded).
   if (!/^[A-Za-z0-9#._:\/@-]*$/.test(event.subject)) throw new InputError("subject 只能用字母、数字和 # . _ : / @ -");
@@ -102,14 +103,29 @@ const items = (value: unknown, limit: number): value is Item[] =>
 const listOf = (value: unknown, limit: number, valid: (item: Item) => boolean) =>
   items(value, limit) && (value === undefined || value.every(valid));
 
+/** A day the calendar has: Date.parse quietly reads February 30 as March 2. */
+function onCalendar(year: number, month: number, day: number) {
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysIn = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return month >= 1 && month <= 12 && day >= 1 && day <= daysIn[month - 1];
+}
+
 export function dateTime(value: unknown): boolean {
   if (typeof value !== "string") return false;
   const parts = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.exec(value);
   if (!parts || !Number.isFinite(Date.parse(value))) return false;
   const [year, month, day, hour, minute, second] = parts.slice(1).map(Number);
-  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-  const daysIn = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  return month >= 1 && month <= 12 && day >= 1 && day <= daysIn[month - 1] && hour < 24 && minute < 60 && second < 60;
+  return onCalendar(year, month, day) && hour < 24 && minute < 60 && second < 60;
+}
+
+/**
+ * The moment a person names with its zone, in any form Date.parse reads (seconds may be left out), or NaN: also when the
+ * day it names isn't on the calendar, rather than a moment on another day.
+ */
+export function zonedTime(value: unknown): number {
+  if (typeof value !== "string" || !/(Z|[+-]\d\d:\d\d)$/.test(value)) return NaN;
+  const day = /^(\d{4})-(\d\d)-(\d\d)/.exec(value);
+  return day && !onCalendar(Number(day[1]), Number(day[2]), Number(day[3])) ? NaN : Date.parse(value);
 }
 
 const validAsk = (ask: Item) =>
@@ -154,6 +170,9 @@ const validUsage = (usage: unknown) =>
   usage === undefined ||
   (isItem(usage) &&
     Object.values(usage as Item).every((count) => typeof count === "number" && Number.isFinite(count) && count >= 0));
+
+/** The most bytes the hub reads in one request: a whole result, receipt and all, has to fit. */
+export const MAX_BODY = 1024 * 1024;
 
 export function parseResult(input: unknown): Result {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {

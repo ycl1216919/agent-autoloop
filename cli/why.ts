@@ -45,7 +45,11 @@ export function formatWhy(id: number, facts: Fact[]) {
     }
     if (row.link && row.link === links.get(row.issued) && row.link !== before?.link) add(fact.at, `会话：${row.link}`);
     if (row.finished_at && row.finished_at !== before?.finished_at) {
-      add(row.finished_at, `结束：${row.summary || (row.state === "cancelled" ? "已停止" : "没有填写结论")}`);
+      add(
+        row.finished_at,
+        // An error that came with this end is its reason; one left from an earlier attempt was told when it came.
+        `结束：${row.summary || (row.error !== before?.error && row.error) || (row.state === "cancelled" ? "已停止" : "没有填写结论")}`,
+      );
       if (row.memo) add(row.finished_at, `备忘：${row.memo}`);
     }
     if (receipt && row.state === "queued" && row.attempts !== before?.attempts) {
@@ -85,7 +89,13 @@ export function formatWhy(id: number, facts: Fact[]) {
   for (const fact of facts) {
     if (fact.type === "rules" && versions.has(fact.seq)) add(fact.at, `规则版本 #${fact.seq}`);
     const changes = new Map(fact.changes.map((change) => [`${change.table}:${change.key}`, change]));
-    const receipt = fact.type === "finish" && Boolean(changes.get(`runs:${id}`)?.row);
+    const runChange = changes.get(`runs:${id}`)?.row;
+    const prevRun = previous.get(`runs:${id}`);
+    const receipt =
+      fact.type === "finish" &&
+      runChange != null &&
+      prevRun?.issued != null &&
+      runChange.last_issued === prevRun.issued;
     for (const [changed, { table, key, row }] of changes) {
       const before = previous.get(changed);
       if (table === "events" && row && !before && events.has(row.id)) {
@@ -102,7 +112,8 @@ export function formatWhy(id: number, facts: Fact[]) {
         add(fact.at, row ? `安排复查：${row.about}；时间 ${time(row.at)}` : `取消复查：${before?.key ?? key}`);
       }
       if (receipt && table === "events" && row && !before && !events.has(row.id)) {
-        add(fact.at, `发出事件：${eventText(row)}`);
+        const stopped = row.blocked === "hops" ? `；超过 ${row.blocked_limit} 层，没有派发` : "";
+        add(fact.at, `发出事件：${eventText(row)}${stopped}`);
       }
       if (row) previous.set(changed, row);
       else previous.delete(changed);
