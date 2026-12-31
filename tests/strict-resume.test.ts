@@ -202,4 +202,11 @@ test("strict resume verifies truncated output only when resuming an existing ses
     }
     await worker.tidy();
   }
+  const strict = (await import("../plugins/codex-strict/agent.ts")).default;
+  assert.match(strict.read(truncated, 0, "").error ?? "", /截断/);
+  const fresh = strict.read(truncated, 0, "", false, false);
+  assert.equal(fresh.error, undefined);
+  assert.equal(fresh.session, session);
+  assert.equal(fresh.text, "处理完了");
+  assert.match(strict.read(truncated, 0, "", false, true).error ?? "", /截断/);
 });
