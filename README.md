@@ -133,6 +133,8 @@ Agent 结束了这一轮，问了你一个问题。它现在不占进程、不�
 
 除了提问（`ask`），还能发通知（`notice`）、关闭已解决的卡片（`resolve`）、预约复查（`later`）和触发新事件（`events`）。通告不需要回答，但结案时可以顺手写一句处理说明，这句话会留在卡片上；只是告诉一声的通告标成 `fyi`，不带按钮。万一 JSON 写错了，中台只让它在原会话里重写最后这段回复，不会把已经干完的业务重做一遍；重写失败或漏掉回执时，保留原结论并通知你回执没有生效（通用命令没有会话，直接走这一步）。接着旧会话跑也一样：会话接不上才开新的；接上了、干到一半断了，就算没跑成，过几分钟回到原会话重试，不开新会话重做。同一事项的新事件默认开新会话；规则写 `"resume": true` 就接着上一轮的会话。Claude Code 或 Codex 的订阅用量到了上限，中台按它报的恢复时间停止给它派活，排着的和新来的事件都留着，到点自动接着派，并通知你一次几点恢复；给它写了替补（`fallback`）的，这期间活先交给替补。
 
+常规任务还在自动重试时，可以少收一条提醒。给规则加上 `"quietRetries": ["report.daily"]`，当这轮只有日报事件时，中台会省去连续第 3 次失败的提醒。其他类型的事件一起进来时，仍按默认方式提醒。连续失败 10 次后，中台会停止重试并通知你。
+
 ## 拿来即用的场景模板
 
 每套模板都提供示例规则和启用说明。
@@ -169,6 +171,8 @@ Agent 结束了这一轮，问了你一个问题。它现在不占进程、不�
 | **通道**：去哪找你拍板 | [桌面通知](plugins/desktop/channel.ts)（默认开启）、[飞书](plugins/feishu/channel.ts)、[钉钉 / 企微 / Slack / Discord](plugins/webhook/templates.ts) | [说明](skills/agent-autoloop/SKILL.md#接一个通道) |
 | **交付**：把 CI/CD 也做成插件 | [`delivery`](plugins/delivery/delivery.ts) | [说明](skills/agent-autoloop/SKILL.md#交付流水线) |
 
+需要保留原会话时，在规则里写 `"resume": true`，对应 Agent 选 [`"use": "codex-strict"`](plugins/codex-strict/agent.ts)。首次照常开会话。中台指定了会话后，遇到写入锁或无法确认结果时，接单程序会停下并说明原因。先核实原会话，释放占用后再决定是否重新触发。它不会改开新会话或发到桌面队列。详见[严格续接](docs/plugins.md#严格续接)。
+
 **实测情况：** Claude Code、Codex 和 ACP（官方 Codex ACP 适配器）跑通了多轮问答和跨进程会话续接；ZCode 跑通了提问、回答后接回原会话；[Agentica](https://github.com/shibing624/agentica) 1.6.1 用 `use: "acp"` 跑通了多轮问答和跨进程会话续接；飞书跑通了发送、按钮回调和卡片更新；四种 Webhook 模板只在本地模拟服务上验证过，GitLab Webhook 按官方文档的格式测试，没连过真实 GitLab。这些文字通道靠回答链接拍板，要把 `hub.publicUrl` 配成手机或电脑能打开的地址。
 
 **内置 Agent 走第三方网关。** Claude Code、Codex 要接第三方模型服务，或者启动前要先设好环境变量，写一个设好变量再启动它的小脚本，在 Agent 里写 `"program": "脚本路径"`，会话续接和用量统计照旧，见[说明](skills/agent-autoloop/SKILL.md#接一个-agent)。
@@ -188,7 +192,7 @@ OpenClaw 的 `agent exec` 每次默认最多跑 600 秒，到点就算失败；�
 
 会说 ACP 的 Agent 用 `use: "acp"` 接，还能接着原来的会话做：[Agentica](https://github.com/shibing624/agentica) 1.6.1 写 `"command": ["agentica", "acp"]`，[Gemini CLI](https://geminicli.com/docs/cli/acp-mode/) 写 `"command": ["gemini", "--acp"]`，[OpenCode](https://opencode.ai/docs/acp) 写 `"command": ["opencode", "acp"]`，Antigravity 写 `"command": ["agy", "acp"]`。Agent 列出选项时，桥接先选 `model`，再按该模型的最新选项设置思考深度 `effort`。Agentica 已跑通多轮问答和跨进程会话续接（同一个 `sessionId` 走 `session/load`）；它的 ACP 会话默认放在 `~/.agentica/acp/sessions`，可用 `AGENTICA_ACP_SESSION_DIR` 换目录。只要单轮、不需要会话续接，也可以 `use: "command"` + `["agentica", "--query", "{prompt}", "--print"]`，实测跑通一轮，但没有用量统计和会话续接。Gemini CLI 0.67.0 和 OpenCode 1.1.2 已经跑通 ACP 握手，多轮问答和会话续接还没跑过。Antigravity（agy 1.5.5）在 Windows 上跑通了多轮问答和会话续接；agy 1.5.25 在 macOS 上按规则的 `model` 选上 `gemini-4-neon-xhigh` 跑通了一轮。
 
-**交付流水线。** 配好交付规则后，给 GitHub PR 打上 `deliver` 标签后，它会自己跟进到上线：**审代码 → 等 CI → 合并 PR → 等部署 → 核对线上版本**。审查可以按写代码的 Agent 指定，也可以让多个项目共用一份策略。审查和交付配置只从 `main` 读取，绝不在接单电脑上检出或运行 PR 里的代码；排队、并发和重试直接复用内核。
+**交付流水线。** 配好交付规则后，给 GitHub PR 打上 `deliver` 标签后，它会自己跟进到上线：**审代码 → 等 CI → 合并 PR → 等部署 → 核对线上版本**。审查可以按写代码的 Agent 指定，也可以让多个项目共用一份策略。审查和交付配置只从 `main` 读取，绝不在接单电脑上检出或运行 PR 里的代码；排队、并发和重试直接复用内核。内置 Codex 审查默认使用 `gpt-6.3-astra` 和 `medium` 推理深度，可在审查策略中另行指定。
 
 **写自己的插件。** 从 [Agent](examples/plugins/hello-agent/agent.ts)、[通道](examples/plugins/hello-channel/channel.ts)、[事件](examples/plugins/hello-source/source.ts) 三个可运行的最小模板开始，见[插件开发说明](docs/plugins.md)。要让 Agent 操作网页，先看[浏览器接入](docs/plugins.md#浏览器接入)。命令行和 [MCP](skills/agent-autoloop/SKILL.md#mcp-与密钥撤销) 也能查看和回答卡片。
 
@@ -240,6 +244,8 @@ Apple M5 Pro、24 GB、Node 24.21.0。写入逐条提交，事务落盘后才应
 | 运行时依赖 | 0 |
 
 历史变大后，状态汇总会变慢，日志和索引也继续占磁盘；格式变化后的首次启动要从日志全量重建，110 万条用时 48.2 秒。[完整数据和测法](docs/protocol.md#历史增长实测)。
+
+运行 `agent-autoloop status` 可看中台主库、写前日志大小和磁盘可用空间。可用空间不足 1 GiB 时会在终端提示。已有监控可定期运行 `agent-autoloop status --min-free-mib 2048 --json`，退出码 2 表示低于 2 GiB，1 表示检查失败。只在查询时检查，保留全部历史。
 
 ## 用量与合规说明
 

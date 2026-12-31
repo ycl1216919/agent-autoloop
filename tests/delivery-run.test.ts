@@ -17,7 +17,7 @@
 // Nothing here reaches GitHub: `gh` is a stand-in first on PATH, and the Git remote is a local folder.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -437,6 +437,27 @@ const delivering = (pr: object) => ({
   [settingsPath]: settingsFile,
   [`repos/example/app/compare/${live}...${code}`]: { status: "ahead" },
 });
+test("without a notify command, a merge conflict returns instructions for the current head without retrying", async () => {
+  startOver();
+  const conflict = { ...openPr, mergeable: false };
+  answers(delivering(conflict));
+  const result = readMessage(await run("example/app", about(8), true));
+  assert.equal(result.outcome, "done");
+  assert.equal(lastStatus("delivery").state, "failure");
+  const [notice] = (result.receipt as any).notice;
+  assert.equal(notice.key, `conflict-8-${code.slice(0, 12)}`);
+  assert.match(notice.text, /https:\/\/github.com\/example\/app\/pull\/8/);
+  assert.match(notice.text, /推送.*deliver/);
+  assert.doesNotMatch(readFileSync(calls, "utf8"), /pr edit|pr merge/);
+
+  const changed = { ...conflict, routes: { "repos/example/app/pulls/8": { ...openPr, head: { sha: live } } } };
+  startOver();
+  answers(delivering(changed));
+  const stale = readMessage(await run("example/app", about(8), true));
+  assert.equal(stale.receipt, undefined);
+  assert.doesNotMatch(readFileSync(calls, "utf8"), new RegExp("statuses/" + live));
+});
+
 test("a closed unmerged handoff records failure before clearing its queue labels", async () => {
   startOver();
   answers({ ...delivering({ ...openPr, state: "closed" }), edit: {} });
@@ -687,8 +708,7 @@ test("a round the hub retries after a refusal began when the delivery was asked 
 test("a check still stalled after a saved restart returns with its exact cause, marked to wait for its agent, without an error retry", async (t) => {
   startOver();
   reviewFinds([]);
-  const reason =
-    "GitHub 收下了检查却一直没开始跑（多半是 GitHub 出了事故），已重新触发一次仍不动。等 GitHub 恢复后重新交付。";
+  const reason = "已重新触发一次，必需检查仍未开始。请核对 GitHub Actions 和执行器的接单状态，恢复后重新交付。";
   answers({
     ...delivering(openPr),
     [`repos/example/app/actions/workflows/check.yml/runs?head_sha=${code}&event=pull_request&per_page=100`]: {
@@ -826,12 +846,12 @@ test("a failed round in between does not re-review an unanswered commit, and sig
   assert.equal(timesReviewed(), 1);
   assert.equal(lastStatus("my-review").state, "failure");
   assert.match(third, /第 1 条还没有写处理决定/);
-  // Once the lead signs off 不改 with a reason on the same commit, no dummy commit or second review is required.
+  // Once the lead signs off 不采纳 with a reason on the same commit, no dummy commit or second review is required.
   const written = JSON.parse(readFileSync(bodies, "utf8"));
   const key = "repos/example/app/pulls/8";
   writeFileSync(
     bodies,
-    JSON.stringify({ ...written, [key]: written[key].replace(/处理：$/m, "处理：不改，已核实是预期行为") }),
+    JSON.stringify({ ...written, [key]: written[key].replace(/处理：$/m, "处理：不采纳，已核实是预期行为") }),
   );
   answers(delivering(openPr));
   const fourth = await run("example/app", about(8), true).catch((error) => error.message);
@@ -915,6 +935,47 @@ test("a merge lock owner cannot release a replacement lock", async () => {
 
   assert.equal(JSON.parse(readFileSync(ownerFile, "utf8")).token, "replacement");
   rmSync(lockDir, { recursive: true });
+});
+
+test("a merge lock held by a live process is not reclaimed after the old-owner timeout", async () => {
+  const { createMergeLock } = await import("../plugins/delivery/merge-lock.ts");
+  const lockRoot = join(root, "live-owner-lock");
+  const lockDir = join(lockRoot, "example--app.lock");
+  const ownerFile = join(lockDir, "owner.json");
+  const lock = createMergeLock("example/app", lockRoot);
+
+  let releaseFirst!: () => void;
+  const first = lock(async () => {
+    const owner = JSON.parse(readFileSync(ownerFile, "utf8"));
+    writeFileSync(ownerFile, JSON.stringify({ ...owner, at: Date.now() - 41 * 60_000 }));
+    await new Promise<void>((done) => {
+      releaseFirst = done;
+    });
+    return "first";
+  });
+
+  let secondEntered = false;
+  await assert.rejects(
+    () =>
+      lock(
+        async () => {
+          secondEntered = true;
+        },
+        { deadline: Date.now() + 150 },
+      ),
+    /等待同仓库合并队列超时/,
+  );
+  assert.equal(secondEntered, false);
+  assert.equal(JSON.parse(readFileSync(ownerFile, "utf8")).pid, process.pid);
+
+  releaseFirst();
+  assert.equal(await first, "first");
+  assert.equal(existsSync(lockDir), false);
+
+  // Left by a crash, its pid now another process's: a day on, it no longer holds up every merge.
+  mkdirSync(lockDir);
+  writeFileSync(ownerFile, JSON.stringify({ pid: process.pid, at: Date.now() - 25 * 60 * 60_000, token: "gone" }));
+  assert.equal(await lock(async () => "taken over", { deadline: Date.now() + 5000 }), "taken over");
 });
 
 test("waiters that find a dead owner's merge lock at the same moment still take it one at a time", async () => {

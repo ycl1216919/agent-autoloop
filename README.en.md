@@ -135,6 +135,8 @@ Order checked. We have enough stock in the warehouse.
 
 Besides `ask`, receipts can send notifications (`notice`), resolve open cards (`resolve`), schedule follow-up checks (`later`), and emit new events (`events`). A notice asks for nothing, but you can add a line of your own when you settle one, and it stays on the card; one marked `fyi` is only there to tell you, and has no button. If the JSON is invalid, the hub has the agent rewrite just that final message in the same session, without repeating completed work. If the rewrite fails or leaves out the receipt, it keeps the original conclusion and tells you the receipt was not applied (a plain command has no session, so it goes straight to this). Going on in an old session works the same way: a new session starts only when the old one can't be continued. If it was continued and then broke partway, the run counts as failed and is retried in that session a few minutes later, not redone in a new one. A new event on the same thread starts a new session by default; with `"resume": true` in the rule it goes on in the last round's session. When Claude Code or Codex hits its subscription usage limit, the hub stops handing it work until the reset time it reported, keeps queued and new events waiting, picks them up again at that time by itself, and tells you once when that will be; if it names a fallback (`fallback`), its work goes to that agent meanwhile.
 
+To skip the automatic reminder after three failed attempts on routine work, add `"quietRetries": ["report.daily"]` to a rule. The hub skips that reminder only when every event in the run matches the list. After ten failures, it still stops retrying and notifies you.
+
 ## Ready-to-use recipes
 
 Each recipe includes sample rules and setup instructions (written in Chinese).
@@ -171,6 +173,8 @@ Built-in plugins ship with the program and are enabled through configuration. Us
 | **Channels**: how cards reach you | [Desktop notifications](plugins/desktop/channel.ts) (on by default), [Feishu](plugins/feishu/channel.ts), [DingTalk / WeCom / Slack / Discord](plugins/webhook/templates.ts) | [Guide](skills/agent-autoloop/SKILL.md#接一个通道) |
 | **Delivery**: CI/CD as a plugin | [`delivery`](plugins/delivery/delivery.ts) | [Guide](skills/agent-autoloop/SKILL.md#交付流水线) |
 
+To keep a conversation, set `"resume": true` on the rule and [`"use": "codex-strict"`](plugins/codex-strict/agent.ts) on its agent. The first run starts normally. When the hub supplies a session, a writer lock or unconfirmed result stops the attempt without starting a new conversation or submitting to the desktop queue. Check the original thread and release its writer before deciding whether to trigger the work again. Upgrade both the hub and the worker before opting in.
+
 **What has been tested:** Claude Code, Codex, and ACP (with the official Codex ACP adapter) have run multi-turn Q&A and session resumption across processes. ZCode has run a question, an answer, and the resumed session. [Agentica](https://github.com/shibing624/agentica) 1.6.1 has run multi-turn Q&A and cross-process session resumption over `use: "acp"`. Feishu has run real delivery, button callbacks, and card updates. The four webhook templates have only been checked against local mock servers, and the GitLab webhook against the payloads in its docs, not a real GitLab. These text channels answer through a link, so `hub.publicUrl` must be reachable from your phone or computer.
 
 **Built-in agents through another service.** To send Claude Code or Codex to a third-party model service, or to set environment variables before it starts, write a small script that sets them and starts the program, then put `"program": "/path/to/script"` on the agent. Session resumption and usage reporting still work. See the [guide](skills/agent-autoloop/SKILL.md#接一个-agent).
@@ -190,7 +194,7 @@ OpenClaw's `agent exec` stops each run after 600 seconds by default, and that co
 
 Agents that speak ACP connect with `use: "acp"` and can go on in the same session: [Agentica](https://github.com/shibing624/agentica) 1.6.1 is `"command": ["agentica", "acp"]`, [Gemini CLI](https://geminicli.com/docs/cli/acp-mode/) is `"command": ["gemini", "--acp"]`, [OpenCode](https://opencode.ai/docs/acp) is `"command": ["opencode", "acp"]`, and Antigravity is `"command": ["agy", "acp"]`. When the agent offers a choice, the bridge selects `model` first, then uses the latest options for that model to set `effort`. Agentica has run multi-turn Q&A and cross-process session resumption (the same `sessionId` via `session/load`); it stores ACP sessions in `~/.agentica/acp/sessions`, overridable with `AGENTICA_ACP_SESSION_DIR`. For a single turn without resumption, `use: "command"` with `["agentica", "--query", "{prompt}", "--print"]` also ran successfully, but reports no usage and keeps no session. Gemini CLI 0.67.0 and OpenCode 1.1.2 answered the ACP handshake; multi-turn Q&A and session resumption have not been run yet. Antigravity (agy 1.5.5) has run both on Windows; agy 1.5.25 on macOS has run a turn on the model the rule names (`gemini-4-neon-xhigh`).
 
-**Delivery pipeline.** Once delivery rules are configured, the `deliver` label takes a GitHub PR through review, CI, merge, deployment, and live-version verification. Projects can choose reviewers per authoring agent or share a policy. Delivery reads trusted settings from main and reviews a read-only snapshot on the worker.
+**Delivery pipeline.** Once delivery rules are configured, the `deliver` label takes a GitHub PR through review, CI, merge, deployment, and live-version verification. Projects can choose reviewers per authoring agent or share a policy. Delivery reads trusted settings from main and reviews a read-only snapshot on the worker. The built-in Codex reviewer defaults to `gpt-6.3-astra` with `medium` reasoning effort. You can override either setting in your review policy.
 
 **Write your own.** Start from the runnable [agent](examples/plugins/hello-agent/agent.ts), [channel](examples/plugins/hello-channel/channel.ts), and [event](examples/plugins/hello-source/source.ts) templates and the [plugin guide](docs/plugins.md). For web tasks, read [browser access](docs/plugins.md#浏览器接入) first. The CLI and [MCP](skills/agent-autoloop/SKILL.md#mcp-与密钥撤销) can also inspect and answer cards.
 
@@ -242,6 +246,8 @@ Apple M5 Pro, 24 GB, Node 24.21.0. Each write is a separate request, acknowledge
 | Runtime dependencies | 0 |
 
 As history grows, the status summary slows down and the log and indexes keep using disk. The first start after a format change rebuilds from the log, which took 48.2 seconds for 1.1 million facts. [Full numbers and method](docs/protocol.md#历史增长实测) (in Chinese).
+
+Run `agent-autoloop status` to see the hub database size, write-ahead log size and available disk space. The terminal warns below 1 GiB. Existing monitors can run `agent-autoloop status --min-free-mib 2048 --json` periodically. Exit code 2 means less than 2 GiB is available and 1 means the check failed. Checks run on demand and keep all history.
 
 ## Usage and provider terms
 

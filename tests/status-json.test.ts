@@ -1,14 +1,19 @@
-// Failure modes: --json changes the state instead of printing it; the human output stops being the plain one; an
+// Failure modes: --json changes the state instead of printing it; the human output stops being the plain one;
+// storage is measured on the client, a low-space warning corrupts JSON or changes the log, an
 // unknown flag is ignored and the command quietly does something else; a client can't tell where in the log the state
 // was read, so it replays the whole log or misses what came between; an owner's card can't be tied to the matter it's
 // about; a rule's tags don't reach its line, its runs and cards or the round's context, so a client grouping by them or an
-// Agent wanting to know which group it works for has to guess; a rule without tags hands an Agent a context unlike before;
+// Agent wanting to know which group it works for has to guess; old runs and cards don't follow rule tag edits or removal;
+// a rule without tags hands an Agent a context unlike before;
 // an overdue timer is listed as still upcoming before the tick clears it; hop-blocked events lose a field on the way into
-// state.blocked or are also listed as unrouted work.
+// state.blocked or are also listed as unrouted work, or the list keeps more than the newest 20; closed cards in recentCards
+// lose their tags, lane or about note; an agent's configured fallback is left out of the state, or one without a fallback gets
+// a made-up field; the runs page keeps more or fewer than 60 runs, or its nextBefore cursor repeats or skips the boundary run.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { statSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { after, test } from "node:test";
@@ -128,6 +133,48 @@ test("status --json prints the same state the hub serves, and the plain output s
   assert.doesNotMatch(human, /\x1b/, "no colour codes when it isn't a terminal");
 });
 
+test("status reads hub files without appending facts and leaves JSON usable under a disk alert", async () => {
+  const seq = hub.stateOf().seq;
+  const { storage } = JSON.parse(await cli("status", "--json"));
+  assert.equal(storage.databaseBytes, statSync(join(home, "hub.db")).size);
+  assert.equal(storage.walBytes, statSync(join(home, "hub.db-wal")).size);
+  assert.ok(Number.isSafeInteger(storage.availableBytes) && storage.availableBytes >= 0);
+  assert.match(await cli("status"), /主库 .*写前日志 .*磁盘可用/);
+  assert.equal(hub.stateOf().seq, seq);
+});
+
+test("the threshold uses the remote volume and an older hub never yields a false all-clear", async () => {
+  const config = join(home, "config.json");
+  const saved = readFileSync(config);
+  let storage: { availableBytes: number | null } | undefined;
+  const remote = createServer((_, res) => res.end(JSON.stringify({ storage })));
+  remote.listen(0, "127.0.0.1");
+  await once(remote, "listening");
+  try {
+    writeFileSync(config, JSON.stringify({ url: `http://127.0.0.1:${(remote.address() as any).port}`, owner: "test" }));
+    assert.deepEqual(JSON.parse(await cli("status", "--json")), {});
+    const check = () => cli("status", "--min-free-mib", "100", "--json");
+    await assert.rejects(check(), { code: 1, stderr: /无法核实/ });
+    storage = { availableBytes: null };
+    await assert.rejects(check(), { code: 1, stderr: /无法核实/ });
+    storage = { availableBytes: 100 * 1024 ** 2 };
+    assert.deepEqual(JSON.parse(await check()), { storage });
+    storage = { availableBytes: 0 };
+    await assert.rejects(check(), (error: any) => {
+      assert.equal(error.code, 2);
+      assert.match(error.stderr, /低于 100 MiB/);
+      assert.deepEqual(JSON.parse(error.stdout), { storage });
+      return true;
+    });
+  } finally {
+    writeFileSync(config, saved);
+    remote.closeAllConnections();
+    remote.close();
+  }
+  for (const value of ["0", "-1", "2.5", "1e3", "8589934592"])
+    await assert.rejects(cli("status", "--min-free-mib", value), /用法/);
+});
+
 test("an unknown flag is refused instead of ignored", async () => {
   await assert.rejects(cli("status", "--wat"), /不认识的参数/);
 });
@@ -155,5 +202,124 @@ test("the state lists hop-blocked events with their fields and not as unrouted w
     state.unrouted.some((event: any) => event.key === "blocked-state"),
     false,
     "a blocked event is not also listed as unrouted work",
+  );
+});
+
+test("old runs and cards follow a rule's current tags or an empty list once it is gone", () => {
+  hub.ingest("app", { id: "tag-follow", type: "feedback.new", subject: "#tag-follow" }, at(30));
+  const job = hub.claimNext("w1", "tag-follow", at(30))!;
+  hub.finish(job.run, job.token, { outcome: "done", notice: [{ title: "标签跟着规则", text: "内容" }] }, at(31));
+  const originalFile = process.env.AGENT_AUTOLOOP_RULES!;
+  const original = JSON.parse(readFileSync(originalFile, "utf8"));
+  const file = join(home, "rules-tags.json");
+  try {
+    const changed = structuredClone(original);
+    changed.rules[0].tags = ["renamed"];
+    writeFileSync(file, JSON.stringify(changed));
+    assert.equal(hub.reloadRules(file).problem, undefined);
+    let state = hub.stateOf(at(32));
+    assert.deepEqual(state.runs.find((run: any) => run.id === job.run)!.tags, ["renamed"]);
+    assert.deepEqual(state.cards.find((card: any) => card.title === "标签跟着规则")!.tags, ["renamed"]);
+
+    delete changed.rules[0].tags;
+    writeFileSync(file, JSON.stringify(changed));
+    assert.equal(hub.reloadRules(file).problem, undefined);
+    state = hub.stateOf(at(33));
+    assert.deepEqual(state.runs.find((run: any) => run.id === job.run)!.tags, []);
+    assert.deepEqual(state.cards.find((card: any) => card.title === "标签跟着规则")!.tags, []);
+
+    changed.rules = changed.rules.filter((rule: any) => rule.name !== "意见");
+    writeFileSync(file, JSON.stringify(changed));
+    assert.equal(hub.reloadRules(file).problem, undefined);
+    state = hub.stateOf(at(34));
+    assert.deepEqual(state.runs.find((run: any) => run.id === job.run)!.tags, []);
+    assert.deepEqual(state.cards.find((card: any) => card.title === "标签跟着规则")!.tags, []);
+  } finally {
+    assert.equal(hub.reloadRules(originalFile).problem, undefined);
+  }
+});
+
+test("closed cards in recentCards keep their tags, lane and about note", () => {
+  hub.ingest("app", { id: "recent-card", type: "feedback.new", subject: "#recent" }, at(60));
+  const job = hub.claimNext("w1", "recent-card", at(60))!;
+  hub.finish(
+    job.run,
+    job.token,
+    {
+      outcome: "done",
+      ask: [{ title: "最近卡片", text: "看这个", options: ["是", "否"], about: "只留给下一轮的备注", key: "recent" }],
+    },
+    at(61),
+  );
+  const open = hub.stateOf(at(62)).cards.find((card: any) => card.title === "最近卡片")!;
+  hub.resolve(open.id, "不用了", "本人", at(63));
+  const recent = hub.stateOf(at(64)).recentCards.find((card: any) => card.title === "最近卡片")!;
+  assert.deepEqual([recent.tags, recent.lane, recent.about], [["shop", "反馈"], "#recent", "只留给下一轮的备注"]);
+});
+
+test("state lists an agent's configured fallback and omits it for agents without one", () => {
+  const originalFile = process.env.AGENT_AUTOLOOP_RULES!;
+  const changed = JSON.parse(readFileSync(originalFile, "utf8"));
+  changed.agents.a1.fallback = "a3";
+  const file = join(home, "rules-fallback.json");
+  writeFileSync(file, JSON.stringify(changed));
+  try {
+    assert.equal(hub.reloadRules(file).problem, undefined);
+    const agents = hub.stateOf(at(70)).agents;
+    assert.equal(agents.find((agent: any) => agent.id === "a1")!.fallback, "a3");
+    assert.equal(agents.find((agent: any) => agent.id === "a2")!.fallback, undefined);
+    assert.ok(!("fallback" in agents.find((agent: any) => agent.id === "a2")!));
+  } finally {
+    assert.equal(hub.reloadRules(originalFile).problem, undefined);
+  }
+});
+
+test("state.blocked keeps only the newest 20 hop-blocked events", () => {
+  for (let n = 0; n < 21; n++) {
+    hub.ingest(
+      "app",
+      {
+        id: `blocked-many-${n}`,
+        type: "feedback.new",
+        subject: `#deep-${n}`,
+        summary: `太深了 ${n}`,
+        hops: 9,
+      },
+      at(200 + n),
+    );
+  }
+  const state = hub.stateOf(at(230));
+  assert.equal(state.blocked.length, 20);
+  assert.deepEqual(
+    state.blocked.map((event: any) => event.subject),
+    Array.from({ length: 20 }, (_, i) => `#deep-${20 - i}`),
+  );
+});
+
+test("state pages runs 60 at a time and nextBefore excludes the last run on the page", () => {
+  for (const table of ["run_events", "runs", "events"] as const) hub.fixtureClear(table);
+  const created: number[] = [];
+  for (let n = 0; n < 61; n++) {
+    hub.ingest("app", { id: `page-${n}`, type: "feedback.new", subject: `#page-${n}` }, at(400 + n));
+    const job = hub.claimNext("w1", `claim-page-${n}`, at(400 + n))!;
+    hub.finish(job.run, job.token, { outcome: "done", summary: `done ${n}` }, at(400 + n));
+    created.push(job.run);
+  }
+
+  const first = hub.stateOf(at(500));
+  assert.equal(first.runs.length, 60);
+  assert.equal(first.hasMore, true);
+  assert.equal(first.nextBefore, first.runs[59].id);
+  assert.deepEqual(
+    first.runs.map((run: any) => run.id),
+    created.slice(1).reverse(),
+  );
+
+  const second = hub.stateOf(at(500), first.nextBefore);
+  assert.equal(second.hasMore, false);
+  assert.equal(second.nextBefore, null);
+  assert.deepEqual(
+    second.runs.map((run: any) => run.id),
+    [created[0]],
   );
 });

@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { colorFor, render, replayCommand, runRows, width } from "../cli/status.ts";
+import { colorFor, render, replayCommand, runRows, spaceWarning, width } from "../cli/status.ts";
 
 const now = "2026-11-07T02:00:00.000Z"; // 10:00 in Asia/Shanghai
 const run = (id: number, state: string, rule: string, more: object = {}) => ({
@@ -135,6 +135,44 @@ test("what waits for the owner comes first, then what's going on, then what only
   assert.doesNotMatch(text, /第二段/);
   assert.match(text, /https:\/\/example\.com\/x/);
   assert.doesNotMatch(text, /\]\(/, "a link shows as its words and its address, not markdown");
+});
+
+test("short multi-line recent card text collapses onto one indented line", () => {
+  const lines = render(
+    {
+      ...state,
+      recentCards: [
+        {
+          id: 6,
+          kind: "notice",
+          state: "closed",
+          title: "告诉你",
+          text: "第一行\n第二行\n第三行",
+          options: [],
+          choice: null,
+          answer: null,
+        },
+        {
+          id: 8,
+          kind: "ask",
+          state: "done",
+          title: "确认",
+          text: "",
+          options: ["好"],
+          choice: 0,
+          answer: "补充\n说明",
+          result: "已完成\n同步",
+        },
+      ],
+    },
+    { color: false, columns: 100 },
+  ).split("\n");
+  const start = lines.indexOf("最近的卡片");
+  const end = lines.indexOf("定时");
+  const body = lines.slice(start + 1, end).filter((line) => line.length > 0);
+  assert.equal(body.length, 4, body.join("\n"));
+  assert.match(body[1], /^ +第一行 第二行 第三行$/);
+  assert.match(body[3], /^ +你选了 好 → 你说：补充 说明 → 已完成 同步$/);
 });
 
 test("a hop-blocked event is separate from unrouted work and says how to continue it", () => {
@@ -293,4 +331,11 @@ test("on Windows the replay command quotes the way PowerShell reads single quote
   assert.equal(replayCommand("O’Reilly", since, true), `agent-autoloop replay 'O’’Reilly' --since ${since}`);
   assert.equal(replayCommand("‘羊毛’; rm x", since, true), `agent-autoloop replay '‘‘羊毛’’; rm x' --since ${since}`);
   assert.equal(replayCommand("‚a‛", since, true), `agent-autoloop replay '‚‚a‛‛' --since ${since}`);
+});
+
+test("only space below the threshold warns, unavailable measurements do not look healthy", () => {
+  assert.equal(spaceWarning(1024 ** 3, 1024), "");
+  assert.match(spaceWarning(1024 ** 3 - 1, 1024), /低于/);
+  assert.match(spaceWarning(0, 1), /低于/);
+  for (const missing of [null, undefined]) assert.match(spaceWarning(missing, 1), /无法核实/);
 });

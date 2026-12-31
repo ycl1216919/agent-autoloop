@@ -112,10 +112,10 @@ test("Codex ignores developer configuration and only reads the review snapshot, 
   assert.ok(!policy.includes(".codex"));
   assert.ok(!policy.includes(".ssh"));
 
-  const persistent = codexCommand("/tmp/snapshot/output.json", "high", "gpt-6.2-sol", { ephemeral: false });
+  const persistent = codexCommand("/tmp/snapshot/output.json", "medium", "gpt-6.3-astra", { ephemeral: false });
   assert.ok(!persistent.includes("--ephemeral"));
 
-  const resumed = codexCommand("/tmp/snapshot/output.json", "medium", "gpt-6.2-sol", {
+  const resumed = codexCommand("/tmp/snapshot/output.json", "medium", "gpt-6.3-astra", {
     resume: "01a24bdf-b363-79b0-9632-3a7f4476a79e",
   });
   assert.equal(resumed[0], "exec");
@@ -175,6 +175,23 @@ test("review uses main's points and a text-only snapshot; internal docs that onl
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+test("deleting an internal document is still reviewed when its path is high-risk or a review was asked for", async () => {
+  using high = project(() => ({ xhigh: ["docs/*.md"] }));
+  high.write("docs/a.md", "remove me\n");
+  const highBase = high.commit();
+  rmSync(join(high.repo, "docs/a.md"));
+  const highDeleted = high.commit();
+  assert.deepEqual(await high.review(highDeleted, undefined, highBase), []);
+  assert.ok(high.reviewed());
+
+  using label = project();
+  label.write("docs/a.md", "remove me\n");
+  const labelBase = label.commit();
+  rmSync(join(label.repo, "docs/a.md"));
+  const labelDeleted = label.commit();
+  assert.deepEqual(await label.review(labelDeleted, { agent: null, required: true }, labelBase), []);
+  assert.ok(label.reviewed());
 });
 test("read-only context snapshots materialize plain files only and skip symlinks from untrusted branches", async () => {
   if (process.platform === "win32") return;
@@ -349,6 +366,15 @@ test("an internal document that turns executable is read like code, not as prose
   assert.match(p.changes(), /^# 正式代码\n\n[\s\S]*now a program/);
   assert.doesNotMatch(p.changes(), /# 说明文字/);
 });
+test("changing an internal document to binary content is reviewed, not treated as deleting text", async () => {
+  using p = project();
+  p.write("docs/a.md", "some prose\n");
+  const base = p.commit();
+  writeFileSync(join(p.repo, "docs/a.md"), Buffer.from([0, 1, 2, 3, 4, 5]));
+  const head = p.commit();
+  assert.deepEqual(await p.review(head, undefined, base), []);
+  assert.ok(p.reviewed());
+});
 test("the reviewer reads the branch's final change: code it wrote and took back, and what main brought, stay out", async () => {
   using p = project();
   p.git("switch", "-q", "-c", "topic", "main");
@@ -374,14 +400,17 @@ test("tests are set apart for a light read, except the project's guard tests and
   p.write("app.ts", "export const version = 2;\n");
   p.write("tests/app.test.ts", "// checks the version\n");
   p.write("tests/guard-writes.test.ts", "// guards the writes\n");
+  p.write("docs/notes.test.md", "test instructions\n");
   assert.deepEqual(await p.review(p.commit()), []);
   const changes = p.changes();
   const tests = changes.indexOf("# 测试");
   assert.ok(tests > 0);
-  assert.ok(changes.indexOf("tests/app.test.ts") > tests);
-  assert.ok(changes.indexOf("tests/guard-writes.test.ts") < tests);
-  assert.ok(changes.indexOf("ship.test.yml") < tests);
-  assert.ok(changes.indexOf("app.ts") < tests);
+  const prose = changes.indexOf("# 说明文字");
+  assert.ok(changes.indexOf("tests/app.test.ts") > tests && changes.indexOf("tests/app.test.ts") < prose);
+  assert.ok(changes.indexOf("docs/notes.test.md") > prose);
+  assert.equal(changes.match(/^diff --git /gm)?.length, 5);
+  for (const path of ["tests/guard-writes.test.ts", "ship.test.yml", "a/app.ts"])
+    assert.ok(changes.indexOf(path) >= 0 && changes.indexOf(path) < tests, path);
 });
 test("a root file named like a commit is reviewed as a file", async () => {
   using p = project();
