@@ -171,3 +171,26 @@ test("worker receipt contract parses memo and rejects oversized memo", () => {
   assert.match(prompt, /memos/);
   assert.match(prompt, /"memo"/);
 });
+
+test("doneRequiresReceipt accepts a non-empty memo while keeping done standalone", () => {
+  const said = (receipt: unknown) =>
+    ["完成接口校验", "", "```agent-autoloop", JSON.stringify(receipt), "```"].join("\n");
+
+  const withMemo = resultFrom(readMessage(said({ memo: "已修改 src/auth.ts，待补集成测试。" }), true), {});
+  assert.equal(withMemo.problem, undefined);
+  assert.equal(withMemo.result.outcome, "done");
+  assert.equal(withMemo.result.memo, "已修改 src/auth.ts，待补集成测试。");
+
+  for (const blank of [{ memo: "" }, { memo: "   " }]) {
+    assert.ok(readMessage(said(blank), true).problem, JSON.stringify(blank));
+  }
+
+  const tooLong = resultFrom(readMessage(said({ memo: "x".repeat(4001) }), true), {});
+  assert.match(tooLong.problem ?? "", /memo/);
+
+  const doneOnly = resultFrom(readMessage(said({ done: true }), true), {});
+  assert.equal(doneOnly.problem, undefined);
+  assert.deepEqual(doneOnly.result, { outcome: "done", summary: "完成接口校验" });
+
+  assert.ok(readMessage(said({ done: true, memo: "交接备忘" }), true).problem);
+});

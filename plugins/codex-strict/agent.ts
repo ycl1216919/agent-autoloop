@@ -12,9 +12,9 @@ export default {
     if (turn.resume !== null && !threadId.test(turn.resume)) throw new Error("原会话编号无效");
     return codex.command(turn);
   },
-  read(stdout, code, stderr) {
+  read(stdout, code, stderr, _doneRequiresReceipt, resuming) {
     const seen = codex.read(stdout, code, stderr);
-    if (code === null) return seen;
+    if (code === null || resuming === false) return seen;
     if (
       !seen.started &&
       !seen.finished &&

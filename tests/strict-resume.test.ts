@@ -136,3 +136,70 @@ test("a withheld busy session never launches even after journal recovery", async
   assert.equal(results[0].session, undefined);
   await worker.tidy();
 });
+
+test("strict resume verifies truncated output only when resuming an existing session", async () => {
+  const truncated = [
+    JSON.stringify({ type: "thread.started", thread_id: session }),
+    JSON.stringify({ type: "turn.started" }),
+    "[1024 bytes omitted]",
+    JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "处理完了" } }),
+    JSON.stringify({ type: "turn.completed" }),
+  ].join("\n");
+  for (const resuming of [false, true]) {
+    run++;
+    const dir = join(home, "worker", "runs", run + "-1");
+    mkdirSync(dir, { recursive: true });
+    const job = {
+      run,
+      token: "test",
+      session: resuming ? session : null,
+      agent: { use: "codex-strict", access: "read", program: join(home, "missing") },
+      rule: { name: "strict", cwd: home },
+    };
+    writeFileSync(
+      join(dir, "entry.json"),
+      JSON.stringify({
+        run,
+        token: "test",
+        job,
+        session,
+        resume: resuming ? session : null,
+        turn: 1,
+        repairs: 0,
+      }),
+    );
+    writeFileSync(join(dir, "stdout-1.log"), truncated);
+    writeFileSync(join(dir, "stderr-1.log"), "");
+    writeFileSync(join(dir, "exit-1"), "0");
+    const results: any[] = [];
+    const worker = createWorker({
+      name: "local",
+      hub: {
+        async work() {
+          return { job: null, cancel: [] };
+        },
+        async started() {
+          throw Error("unexpected start");
+        },
+        async result(_id, _token, body) {
+          results.push(body);
+          return { rejected: [] };
+        },
+      },
+    });
+    await worker.tick();
+    assert.equal(results.length, 1);
+    const [r] = results;
+    if (resuming) {
+      assert.equal(r.outcome, "cancelled");
+      assert.equal(r.session, session);
+      assert.match(r.error, /截断/);
+      assert.doesNotMatch(r.summary, /处理完了/);
+    } else {
+      assert.equal(r.outcome, "done");
+      assert.equal(r.session, session);
+      assert.equal(r.summary, "处理完了");
+    }
+    await worker.tidy();
+  }
+});

@@ -236,7 +236,9 @@ export function readMessage(said: string, doneRequiresReceipt = false): Message 
   const unknown = keys.find((name) => !RECEIPT_FIELDS.includes(name));
   if (unknown !== undefined)
     return { ...message, problem: `回执里有不认识的字段 ${unknown}，只能是 ${RECEIPT_FIELDS.join("、")}` };
-  if (required && !Object.values(receipt).some((items) => Array.isArray(items) && items.length > 0)) {
+  const hasAction = Object.values(fields).some((items) => Array.isArray(items) && items.length > 0);
+  const hasMemo = typeof fields.memo === "string" && fields.memo.trim().length > 0;
+  if (required && !hasAction && !hasMemo) {
     return { ...message, problem: "完成回执没有任何动作，也没有明确确认完成" };
   }
   return { ...message, receipt: fields };

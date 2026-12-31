@@ -140,6 +140,7 @@ export function createWorker({
         code,
         code === null ? "" : snapshot(err),
         entry.job.rule.doneRequiresReceipt,
+        entry.resume !== null,
       );
       if (!reading) throw new Error("它什么也没给");
       return reading;
@@ -151,7 +152,11 @@ export function createWorker({
     }
   }
 
-  const originalTurn = (entry: Entry) => ({ ...entry, turn: entry.turn - entry.repairs });
+  const originalTurn = (entry: Entry) => ({
+    ...entry,
+    turn: entry.turn - entry.repairs,
+    resume: entry.triedFresh ? null : entry.job.session,
+  });
 
   function discardReceipt(entry: Entry, adapter: Adapter, problem: string, limitedUntil?: string) {
     const original = originalTurn(entry);
